@@ -2600,12 +2600,21 @@
     let canvas;
     let context;
     function domParseColor($color) {
+        if (
+            typeof CSS !== "undefined" &&
+            typeof CSS.supports === "function" &&
+            !CSS.supports("color", $color)
+        ) {
+            return null;
+        }
         if (!context) {
             canvas = document.createElement("canvas");
             canvas.width = 1;
             canvas.height = 1;
             context = canvas.getContext("2d", {willReadFrequently: true});
         }
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = "rgba(0, 0, 0, 0)";
         context.fillStyle = $color;
         context.fillRect(0, 0, 1, 1);
         const d = context.getImageData(0, 0, 1, 1).data;
