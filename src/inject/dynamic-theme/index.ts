@@ -18,7 +18,7 @@ import {combineFixes, findRelevantFix} from './fixes';
 import {getStyleInjectionMode, injectStyleAway, removeStyleContainer} from './injection';
 import {overrideInlineStyle, getInlineOverrideStyle, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
 import {changeMetaThemeColorWhenAvailable, restoreMetaThemeColor} from './meta-theme-color';
-import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor} from './modify-colors';
+import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor, modifyGradientColor, modifyShadowColor} from './modify-colors';
 import {getModifiedUserAgentStyle, getModifiedFallbackStyle, cleanModificationCache, getSelectionColor, setFilterSelectorHandler} from './modify-css';
 import {clearColorPalette, getColorPalette, registerVariablesSheet, releaseVariablesSheet} from './palette';
 import {mediaFilterSelectors, cleanFilterSelectors, addFilterSelector} from './selectors';
@@ -841,6 +841,8 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
             palette.background.forEach((color) => modifyBackgroundColor(color, theme!));
             palette.text.forEach((color) => modifyForegroundColor(color, theme!));
             palette.border.forEach((color) => modifyBorderColor(color, theme!));
+            palette.shadow.forEach((color) => modifyShadowColor(color, theme!));
+            palette.gradient.forEach((color) => modifyGradientColor(color, theme!));
             return;
         }
 

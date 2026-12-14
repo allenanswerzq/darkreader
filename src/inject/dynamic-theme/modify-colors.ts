@@ -1,6 +1,7 @@
 import {extendThemeCacheKeys, getBackgroundPoles, getTextPoles, modifyBgColorExtended, modifyFgColorExtended, modifyLightSchemeColorExtended} from '@plus/utils/theme';
 import type {Theme} from '../../definitions';
 import {applyColorMatrix, createFilterMatrix} from '../../generators/utils/matrix';
+import type {ColorType} from '../../inject/dynamic-theme/palette';
 import {getRegisteredColor, registerColor} from '../../inject/dynamic-theme/palette';
 import type {RGBA, HSLA} from '../../utils/color';
 import {parseToHSLWithCache, rgbToHSL, hslToRGB, rgbToString, rgbToHexString} from '../../utils/color';
@@ -94,7 +95,7 @@ export function modifyColor(rgb: RGBA, theme: Theme): string {
 }
 
 function modifyAndRegisterColor(
-    type: 'background' | 'text' | 'border',
+    type: ColorType,
     rgb: RGBA,
     theme: Theme,
     modifier: (rgb: RGBA, theme: Theme) => string,
@@ -107,61 +108,94 @@ function modifyAndRegisterColor(
     return registerColor(type, rgb, value);
 }
 
+const NEUTRAL_CHROMA_THRESHOLD = 0.06;
+
+function getChroma(s: number, l: number): number {
+    return (1 - Math.abs(2 * l - 1)) * s;
+}
+
+function clampPoleSaturation(pole: HSLA, lx: number): number {
+    if (pole.s === 0) {
+        return 0;
+    }
+    const maxChromaAtTarget = 1 - Math.abs(2 * lx - 1);
+    if (maxChromaAtTarget <= 0) {
+        return 0;
+    }
+    const poleChroma = getChroma(pole.s, pole.l);
+    return Math.min(pole.s, poleChroma / maxChromaAtTarget);
+}
+
 function modifyLightSchemeColor(rgb: RGBA, theme: Theme): string {
     const poleBg = getBgPole(theme);
     const poleFg = getFgPole(theme);
     return modifyColorWithCache(rgb, theme, modifyLightModeHSL, poleFg, poleBg);
 }
 
-function modifyLightModeHSL({h, s, l, a}: HSLA, poleFg: HSLA, poleBg: HSLA): HSLA {
+function modifyLightModeHSL({h, s, l, a = 1}: HSLA, poleFg: HSLA, poleBg: HSLA): HSLA {
     const isDark = l < 0.5;
+    const chroma = getChroma(s, l);
     let isNeutral: boolean;
     if (isDark) {
-        isNeutral = l < 0.2 || s < 0.12;
+        isNeutral = l < 0.2 || s < 0.12 || chroma < NEUTRAL_CHROMA_THRESHOLD;
     } else {
         const isBlue = h > 200 && h < 280;
-        isNeutral = s < 0.24 || (l > 0.8 && isBlue);
-    }
-
-    let hx = h;
-    let sx = s;
-    if (isNeutral) {
-        if (isDark) {
-            hx = poleFg.h;
-            sx = poleFg.s;
-        } else {
-            hx = poleBg.h;
-            sx = poleBg.s;
-        }
+        isNeutral = s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD || (l > 0.8 && isBlue);
     }
 
     const lx = scale(l, 0, 1, poleFg.l, poleBg.l);
 
-    return {h: hx, s: sx, l: lx, a};
+    if (isNeutral) {
+        const pole = isDark ? poleFg : poleBg;
+        return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
+    }
+
+    return {h, s, l: lx, a};
 }
 
 const MAX_BG_LIGHTNESS = 0.4;
 
-function modifyBgHSL({h, s, l, a}: HSLA, pole: HSLA): HSLA {
+function getMaxBgLightness(pole: HSLA): number {
+    return Math.min(0.6, Math.max(MAX_BG_LIGHTNESS, pole.l + 0.15));
+}
+
+function getDarkBgAnchorLightness(pole: HSLA, alpha = 1): number {
+    if (alpha >= 0.85) {
+        return pole.l;
+    }
+    if (alpha <= 0.65) {
+        return 0;
+    }
+    return scale(alpha, 0.65, 0.85, 0, pole.l);
+}
+
+function modifySurfaceHSL({h, s, l, a = 1}: HSLA, pole: HSLA, poleFg?: HSLA): HSLA {
     const isDark = l < 0.5;
     const isBlue = h > 200 && h < 280;
-    const isNeutral = s < 0.12 || (l > 0.8 && isBlue);
+    const chroma = getChroma(s, l);
+    const isNeutral = s < 0.12 || chroma < NEUTRAL_CHROMA_THRESHOLD || (l > 0.8 && isBlue);
+    const maxBgL = getMaxBgLightness(pole);
     if (isDark) {
-        const lx = scale(l, 0, 0.5, 0, MAX_BG_LIGHTNESS);
+        const minBgL = getDarkBgAnchorLightness(pole, a);
+        const lx = scale(l, 0, 0.5, minBgL, maxBgL);
         if (isNeutral) {
-            const hx = pole.h;
-            const sx = pole.s;
-            return {h: hx, s: sx, l: lx, a};
+            return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
         }
         return {h, s, l: lx, a};
     }
 
-    let lx = scale(l, 0.5, 1, MAX_BG_LIGHTNESS, pole.l);
+    if (poleFg && isNeutral && l > 0.8 && a > 0 && a < 0.45) {
+        const lift = a <= 0.3 ? 1 : scale(a, 0.3, 0.45, 1, 0);
+        const baseLx = scale(l, 0.5, 1, maxBgL, pole.l);
+        const lx = scale(lift, 0, 1, baseLx, poleFg.l);
+        const tintPole = lift >= 0.5 ? poleFg : pole;
+        return {h: tintPole.h, s: clampPoleSaturation(tintPole, lx), l: lx, a};
+    }
+
+    let lx = scale(l, 0.5, 1, maxBgL, pole.l);
 
     if (isNeutral) {
-        const hx = pole.h;
-        const sx = pole.s;
-        return {h: hx, s: sx, l: lx, a};
+        return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
     }
 
     let hx = h;
@@ -184,6 +218,28 @@ function modifyBgHSL({h, s, l, a}: HSLA, pole: HSLA): HSLA {
     return {h: hx, s, l: lx, a};
 }
 
+function modifyBgHSL(hsl: HSLA, poleBg: HSLA, poleFg: HSLA): HSLA {
+    return modifySurfaceHSL(hsl, poleBg, poleFg);
+}
+
+function modifyGradientHSL(hsl: HSLA, poleBg: HSLA): HSLA {
+    return modifySurfaceHSL(hsl, poleBg);
+}
+
+function modifyShadowHSL(hsl: HSLA, poleBg: HSLA, poleFg: HSLA): HSLA {
+    const {h, s, l, a = 1} = hsl;
+    if (l < 0.5) {
+        const chroma = getChroma(s, l);
+        const isNeutral = s < 0.12 || chroma < NEUTRAL_CHROMA_THRESHOLD;
+        const lx = scale(l, 0, 0.5, 0, Math.min(poleBg.l, 0.25));
+        if (isNeutral) {
+            return {h: poleBg.h, s: clampPoleSaturation(poleBg, lx), l: lx, a};
+        }
+        return {h, s, l: lx, a};
+    }
+    return modifySurfaceHSL(hsl, poleBg, poleFg);
+}
+
 function _modifyBackgroundColor(rgb: RGBA, theme: Theme) {
     if (theme.mode === 0) {
         if (__PLUS__) {
@@ -196,8 +252,9 @@ function _modifyBackgroundColor(rgb: RGBA, theme: Theme) {
         const poles = getBackgroundPoles(theme);
         return modifyColorWithCache(rgb, theme, modifyBgColorExtended, poles[0], poles[1]);
     }
-    const pole = getBgPole(theme);
-    return modifyColorWithCache(rgb, theme, modifyBgHSL, pole);
+    const poleBg = getBgPole(theme);
+    const poleFg = getFgPole(theme);
+    return modifyColorWithCache(rgb, theme, modifyBgHSL, poleBg, poleFg);
 }
 
 export function modifyBackgroundColor(rgb: RGBA, theme: Theme, shouldRegisterColorVariable = true): string {
@@ -213,16 +270,16 @@ function modifyBlueFgHue(hue: number): number {
     return scale(hue, 205, 245, 205, 220);
 }
 
-function modifyFgHSL({h, s, l, a}: HSLA, pole: HSLA): HSLA {
+function modifyFgHSL({h, s, l, a = 1}: HSLA, pole: HSLA, poleBg: HSLA): HSLA {
     const isLight = l > 0.5;
-    const isNeutral = l < 0.2 || s < 0.24;
+    const chroma = getChroma(s, l);
+    const isNeutral = l < 0.2 || s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD;
     const isBlue = !isNeutral && h > 205 && h < 245;
+    const minFgL = Math.min(pole.l, Math.max(MIN_FG_LIGHTNESS, poleBg.l + 0.36));
     if (isLight) {
-        const lx = scale(l, 0.5, 1, MIN_FG_LIGHTNESS, pole.l);
+        const lx = scale(l, 0.5, 1, minFgL, pole.l);
         if (isNeutral) {
-            const hx = pole.h;
-            const sx = pole.s;
-            return {h: hx, s: sx, l: lx, a};
+            return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
         }
         let hx = h;
         if (isBlue) {
@@ -232,19 +289,17 @@ function modifyFgHSL({h, s, l, a}: HSLA, pole: HSLA): HSLA {
     }
 
     if (isNeutral) {
-        const hx = pole.h;
-        const sx = pole.s;
-        const lx = scale(l, 0, 0.5, pole.l, MIN_FG_LIGHTNESS);
-        return {h: hx, s: sx, l: lx, a};
+        const lx = scale(l, 0, 0.5, pole.l, minFgL);
+        return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
     }
 
     let hx = h;
     let lx: number;
     if (isBlue) {
         hx = modifyBlueFgHue(h);
-        lx = scale(l, 0, 0.5, pole.l, Math.min(1, MIN_FG_LIGHTNESS + 0.05));
+        lx = scale(l, 0, 0.5, pole.l, Math.min(1, minFgL + 0.05));
     } else {
-        lx = scale(l, 0, 0.5, pole.l, MIN_FG_LIGHTNESS);
+        lx = scale(l, 0, 0.5, pole.l, minFgL);
     }
 
     return {h: hx, s, l: lx, a};
@@ -262,8 +317,9 @@ function _modifyForegroundColor(rgb: RGBA, theme: Theme) {
         const poles = getTextPoles(theme);
         return modifyColorWithCache(rgb, theme, modifyFgColorExtended, poles[0], poles[1]);
     }
-    const pole = getFgPole(theme);
-    return modifyColorWithCache(rgb, theme, modifyFgHSL, pole);
+    const poleFg = getFgPole(theme);
+    const poleBg = getBgPole(theme);
+    return modifyColorWithCache(rgb, theme, modifyFgHSL, poleFg, poleBg);
 }
 
 export function modifyForegroundColor(rgb: RGBA, theme: Theme, shouldRegisterColorVariable = true): string {
@@ -273,26 +329,24 @@ export function modifyForegroundColor(rgb: RGBA, theme: Theme, shouldRegisterCol
     return modifyAndRegisterColor('text', rgb, theme, _modifyForegroundColor);
 }
 
-function modifyBorderHSL({h, s, l, a}: HSLA, poleFg: HSLA, poleBg: HSLA): HSLA {
-    const isDark = l < 0.5;
-    const isNeutral = l < 0.2 || s < 0.24;
+function modifyBorderHSL({h, s, l, a = 1}: HSLA, poleFg: HSLA, poleBg: HSLA): HSLA {
+    const chroma = getChroma(s, l);
+    const isNeutral = l < 0.2 || s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD;
+    const minBorderL = Math.min(0.4, poleBg.l + 0.07);
+    const maxBorderL = Math.min(0.6, Math.max(0.45, poleBg.l + 0.32));
 
-    let hx = h;
-    let sx = s;
-
-    if (isNeutral) {
-        if (isDark) {
-            hx = poleFg.h;
-            sx = poleFg.s;
-        } else {
-            hx = poleBg.h;
-            sx = poleBg.s;
-        }
+    if (isNeutral && l > 0.7 && a > 0 && a < 0.5) {
+        const lx = scale(l, 0.5, 1, Math.max(0.55, maxBorderL), poleFg.l);
+        return {h: poleFg.h, s: clampPoleSaturation(poleFg, lx), l: lx, a};
     }
 
-    const lx = scale(l, 0, 1, 0.5, 0.2);
+    const lx = scale(l, 0, 1, maxBorderL, minBorderL);
 
-    return {h: hx, s: sx, l: lx, a};
+    if (isNeutral) {
+        return {h: poleBg.h, s: clampPoleSaturation(poleBg, lx), l: lx, a};
+    }
+
+    return {h, s, l: lx, a};
 }
 
 function _modifyBorderColor(rgb: RGBA, theme: Theme) {
@@ -311,10 +365,33 @@ export function modifyBorderColor(rgb: RGBA, theme: Theme, shouldRegisterColorVa
     return modifyAndRegisterColor('border', rgb, theme, _modifyBorderColor);
 }
 
-export function modifyShadowColor(rgb: RGBA, theme: Theme): string {
-    return modifyBackgroundColor(rgb, theme);
+function _modifyShadowColor(rgb: RGBA, theme: Theme) {
+    if (theme.mode === 0) {
+        return modifyLightSchemeColor(rgb, theme);
+    }
+    const poleBg = getBgPole(theme);
+    const poleFg = getFgPole(theme);
+    return modifyColorWithCache(rgb, theme, modifyShadowHSL, poleBg, poleFg);
 }
 
-export function modifyGradientColor(rgb: RGBA, theme: Theme): string {
-    return modifyBackgroundColor(rgb, theme);
+export function modifyShadowColor(rgb: RGBA, theme: Theme, shouldRegisterColorVariable = true): string {
+    if (!shouldRegisterColorVariable) {
+        return _modifyShadowColor(rgb, theme);
+    }
+    return modifyAndRegisterColor('shadow', rgb, theme, _modifyShadowColor);
+}
+
+function _modifyGradientColor(rgb: RGBA, theme: Theme) {
+    if (theme.mode === 0) {
+        return modifyLightSchemeColor(rgb, theme);
+    }
+    const poleBg = getBgPole(theme);
+    return modifyColorWithCache(rgb, theme, modifyGradientHSL, poleBg);
+}
+
+export function modifyGradientColor(rgb: RGBA, theme: Theme, shouldRegisterColorVariable = true): string {
+    if (!shouldRegisterColorVariable) {
+        return _modifyGradientColor(rgb, theme);
+    }
+    return modifyAndRegisterColor('gradient', rgb, theme, _modifyGradientColor);
 }

@@ -14,14 +14,24 @@ interface RegisteredColor {
         value: string;
         variable: string;
     };
+    shadow?: {
+        value: string;
+        variable: string;
+    };
+    gradient?: {
+        value: string;
+        variable: string;
+    };
 }
 
-type ColorType = 'background' | 'border' | 'text';
+export type ColorType = 'background' | 'border' | 'text' | 'shadow' | 'gradient';
 
 interface ColorPalette {
     background: RGBA[];
     border: RGBA[];
     text: RGBA[];
+    shadow: RGBA[];
+    gradient: RGBA[];
 }
 
 let variablesSheet: CSSStyleSheet | null;
@@ -48,7 +58,7 @@ export function registerVariablesSheet(sheet: CSSStyleSheet): void {
     if (!rule) {
         return;
     }
-    const types: ColorType[] = ['background', 'text', 'border'];
+    const types: ColorType[] = ['background', 'text', 'border', 'shadow', 'gradient'];
     registeredColors.forEach((registered) => {
         types.forEach((type) => {
             if (registered[type]) {
@@ -100,6 +110,8 @@ export function getColorPalette(): ColorPalette {
     const background: RGBA[] = [];
     const border: RGBA[] = [];
     const text: RGBA[] = [];
+    const shadow: RGBA[] = [];
+    const gradient: RGBA[] = [];
 
     registeredColors.forEach((registered) => {
         if (registered.background) {
@@ -111,9 +123,15 @@ export function getColorPalette(): ColorPalette {
         if (registered.text) {
             text.push(registered.parsed);
         }
+        if (registered.shadow) {
+            shadow.push(registered.parsed);
+        }
+        if (registered.gradient) {
+            gradient.push(registered.parsed);
+        }
     });
 
-    return {background, border, text};
+    return {background, border, text, shadow, gradient};
 }
 
 export function clearColorPalette(): void {
