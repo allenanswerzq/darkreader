@@ -1,0 +1,239 @@
+{
+    "extension_description": {
+        "message": "あらゆるサイトにダークモードを。夜間や普段のブラウジングでダークテーマを使い、目をいたわりましょう。"
+    },
+    "loading_please_wait": {
+        "message": "読み込み中…お待ちください"
+    },
+    "on": {
+        "message": "オン"
+    },
+    "off": {
+        "message": "オフ"
+    },
+    "toggle_current_site": {
+        "message": "現在のサイトの切替"
+    },
+    "setup_hotkey_toggle_site": {
+        "message": "現在のサイト切替の\nホットキーを設定"
+    },
+    "toggle_extension": {
+        "message": "拡張機能の切替"
+    },
+    "setup_hotkey_toggle_extension": {
+        "message": "拡張機能切替の\nホットキーを設定"
+    },
+    "automation": {
+        "message": "自動化"
+    },
+    "set_active_hours": {
+        "message": "有効にする時間帯を設定"
+    },
+    "set_location": {
+        "message": "指定場所の日没後に有効化"
+    },
+    "longitude": {
+        "message": "経度"
+    },
+    "latitude": {
+        "message": "緯度"
+    },
+    "page_protected": {
+        "message": "このページはブラウザに\n保護されています"
+    },
+    "local_files_forbidden": {
+        "message": "ローカルファイルへの\nアクセス権がありません"
+    },
+    "page_in_dark_list": {
+        "message": "共通のダークリストに\n含まれるサイトです"
+    },
+    "system_dark_mode": {
+        "message": "システムのテーマに従う"
+    },
+    "system_dark_mode_description": {
+        "message": "システムがダークモードのとき有効化"
+    },
+    "system_dark_mode_chromium_warning": {
+        "message": "この設定はブラウザのバグにより\n動作しない可能性があります"
+    },
+    "filter": {
+        "message": "フィルタ"
+    },
+    "mode": {
+        "message": "モード"
+    },
+    "dark": {
+        "message": "ダーク"
+    },
+    "light": {
+        "message": "ライト"
+    },
+    "brightness": {
+        "message": "明るさ"
+    },
+    "contrast": {
+        "message": "コントラスト"
+    },
+    "grayscale": {
+        "message": "グレースケール"
+    },
+    "sepia": {
+        "message": "セピア"
+    },
+    "only_for": {
+        "message": "このサイトのみ適用"
+    },
+    "only_for_description": {
+        "message": "現在のサイトのみに設定を適用"
+    },
+    "site_list": {
+        "message": "サイトリスト"
+    },
+    "invert_listed_only": {
+        "message": "リストのみ適用"
+    },
+    "not_invert_listed": {
+        "message": "リストは除外"
+    },
+    "add_site_to_list": {
+        "message": "サイトをリストに追加"
+    },
+    "setup_add_site_hotkey": {
+        "message": "サイト追加用のホットキーを設定"
+    },
+    "more": {
+        "message": "その他"
+    },
+    "select_font": {
+        "message": "フォントを選択"
+    },
+    "text_stroke": {
+        "message": "文字の太さ"
+    },
+    "try_experimental_theme_engines": {
+        "message": "**実験的な**テーマエンジンをお試しください:\n**フィルタ+**: 色の彩度を維持（GPU使用）\n**静的テーマ**: シンプルなテーマを高速で生成\n**動的テーマ**: 色と画像を分析"
+    },
+    "engine_filter": {
+        "message": "フィルタ"
+    },
+    "engine_filter_plus": {
+        "message": "フィルタ+"
+    },
+    "engine_static": {
+        "message": "静的"
+    },
+    "engine_dynamic": {
+        "message": "動的"
+    },
+    "theme_generation_mode": {
+        "message": "テーマ生成モード"
+    },
+    "custom_browser_theme_on": {
+        "message": "カスタム"
+    },
+    "custom_browser_theme_off": {
+        "message": "デフォルト"
+    },
+    "change_browser_theme": {
+        "message": "ブラウザのテーマを変更"
+    },
+    "privacy": {
+        "message": "プライバシー"
+    },
+    "help": {
+        "message": "ヘルプ"
+    },
+    "donate": {
+        "message": "寄付する"
+    },
+    "we_celebrate_10_years": {
+        "message": "Dark Readerは10周年を迎えました。\n私たちの活動をご支援ください。"
+    },
+    "pay_for_using": {
+        "message": "Dark Readerの使用料を支払う"
+    },
+    "news": {
+        "message": "ニュース"
+    },
+    "read_more": {
+        "message": "続きを読む"
+    },
+    "open_dev_tools": {
+        "message": "開発ツール"
+    },
+    "mobile": {
+        "message": "モバイル"
+    },
+    "learn_more": {
+        "message": "詳細を見る"
+    },
+    "mobile_text": {
+        "message": "スマートフォンやタブレットを見る際の目の疲れを軽減します。\nQRコードをスキャンするだけでインストールできます。"
+    },
+    "all_settings": {
+        "message": "すべての設定"
+    },
+    "version": {
+        "message": "バージョン"
+    },
+    "configure_automation": {
+        "message": "自動化の設定"
+    },
+    "auto_night_time": {
+        "message": "自動（夜）"
+    },
+    "auto_day_time": {
+        "message": "自動（昼）"
+    },
+    "auto_night_at_location": {
+        "message": "自動（指定場所は夜）"
+    },
+    "auto_day_at_location": {
+        "message": "自動（指定場所は昼）"
+    },
+    "auto_system_is_dark": {
+        "message": "自動（システムはダーク）"
+    },
+    "auto_system_is_light": {
+        "message": "自動（システムはライト）"
+    },
+    "click_to_set_shortcut": {
+        "message": "クリックでショートカットを設定"
+    },
+    "extension_toggle_shortcut": {
+        "message": "拡張機能オン/オフのキーボードショートカット"
+    },
+    "configure_site_toggle": {
+        "message": "サイト切替の設定"
+    },
+    "site_toggle": {
+        "message": "サイト切替"
+    },
+    "enabled_by_default": {
+        "message": "デフォルトで有効"
+    },
+    "enable_for_all_sites_by_default": {
+        "message": "すべてのサイトをデフォルトで有効化"
+    },
+    "detect_dark_theme": {
+        "message": "ダークテーマの検出"
+    },
+    "detect_website_dark_theme": {
+        "message": "サイト独自のダークテーマを検出"
+    },
+    "dark_theme_detected": {
+        "message": "ダークテーマ検出済み"
+    },
+    "website_toggle_shortcut": {
+        "message": "サイト切替のキーボードショートカット"
+    },
+    "support_out_work": {
+        "message": "私たちの開発を支援"
+    },
+    "mobile_link": {
+        "message": "モバイル版Dark Readerが使えます。詳細を見る"
+    },
+    "store_listing": {
+        "message": "Dark Readerは、あらゆるWebサイトのダークテーマをリアルタイムで生成し、目に優しいナイトモードで表示する拡張機能です。明るい色を反転してコントラストを高めることで、Webページをくっきりと読みやすくします。\n\nこちらは、2014年から続くオリジナルのDark Reader拡張機能です。明るい光に敏感な方にも高速で信頼性の高いダークモードを提供できるよう、最新のWeb技術に合わせて進化を続けています。\n\n明るさやコントラスト、セピアフィルタ、フォント設定を調整でき、すべてのWebページをダークモードにするだけでなく、セピア調の配色にすることも可能です。さらに、特定サイトでの有効／無効の切り替え、システム（OS）のダークモードとの自動同期、元から暗いWebサイトを検出してそのまま表示する機能も備えています。\n\nまた、有料オプションの「Dark Reader Plus」では、カラーテーマをカスタマイズできるプレミアムUIをご利用いただけます。\n\n本拡張機能をインストールすることで、利用規約に同意したものとみなされます: https://darkreader.org/terms/\n\n動作の競合を防ぐため、同種の拡張機能は無効にしてください。快適なブラウジングをお楽しみください！"
+    }
+}
