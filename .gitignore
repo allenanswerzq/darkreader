@@ -1,6 +1,9 @@
 # Build files
 #-----------------------------------
-build/
+build/*
+!build/release/
+build/release/*
+!build/release/chrome-mv3/
 darkreader.js
 darkreader.mjs
 debug.log

@@ -22,6 +22,8 @@ import IconManager from './icon-manager';
 import type {ExtensionAdapter} from './messenger';
 import Messenger from './messenger';
 import Newsmaker from './newsmaker';
+import type {OmarchyThemePayload} from './omarchy-theme';
+import OmarchyThemeSync, {buildOmarchySettingsPatch} from './omarchy-theme';
 import TabManager from './tab-manager';
 import UIHighlights from './ui-highlights';
 import UserStorage from './user-storage';
@@ -137,6 +139,9 @@ export class Extension {
     }
 
     private static alarmListener = async (alarm: chrome.alarms.Alarm): Promise<void> => {
+        if (alarm.name === Extension.WAKEUP_ALARM_NAME) {
+            OmarchyThemeSync.ensureConnected();
+        }
         if (
             alarm.name === Extension.AUTOMATION_ALARM_NAME || (
                 alarm.name === Extension.WAKEUP_ALARM_NAME &&
@@ -263,6 +268,20 @@ export class Extension {
         if (UserStorage.settings.syncSitesFixes) {
             await ConfigManager.load({local: false});
         }
+        let started = false;
+        await OmarchyThemeSync.start(async (payload) => {
+            if (!started) {
+                const patch = buildOmarchySettingsPatch(UserStorage.settings, payload);
+                if (patch) {
+                    UserStorage.set(patch);
+                    UserStorage.saveSettings();
+                }
+                return;
+            }
+            await Extension.waitUntilReady();
+            await Extension.applyOmarchyTheme(payload);
+        });
+        started = true;
         Extension.updateAutoState();
         Extension.runWakeDetector();
         Extension.onAppToggle();
@@ -572,6 +591,15 @@ export class Extension {
         const promise = Extension.onSettingsChanged(onlyUpdateActiveTab);
         promises.push(promise);
         await Promise.all(promises);
+    }
+
+    static async applyOmarchyTheme(payload: OmarchyThemePayload): Promise<void> {
+        await Extension.loadData();
+        const patch = buildOmarchySettingsPatch(UserStorage.settings, payload);
+        if (!patch) {
+            return;
+        }
+        await Extension.changeSettings(patch);
     }
 
     private static setTheme($theme: Partial<Theme>) {

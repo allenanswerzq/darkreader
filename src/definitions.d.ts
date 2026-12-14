@@ -69,6 +69,7 @@ export interface Theme {
     lightSchemeTextColor: string;
     scrollbarColor: '' | 'auto' | string;
     selectionColor: '' | 'auto' | string;
+    accentColor?: string;
     styleSystemControls: boolean;
     lightColorScheme: string;
     darkColorScheme: string;

@@ -71,7 +71,7 @@ const filterModeSites = [
 export const DEFAULT_SETTINGS: UserSettings = {
     schemeVersion: 0,
     enabled: true,
-    fetchNews: true,
+    fetchNews: false,
     theme: DEFAULT_THEME,
     presets: [],
     customThemes: filterModeSites.map((url) => {
@@ -86,7 +86,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
     enabledFor: [],
     disabledFor: [],
     changeBrowserTheme: false,
-    syncSettings: true,
+    syncSettings: false,
     syncSitesFixes: false,
     automation: {
         enabled: isEdge && isMobile ? true : false,
@@ -106,5 +106,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
     enableForPDF: true,
     enableForProtectedPages: false,
     enableContextMenus: false,
-    detectDarkTheme: true,
+    detectDarkTheme: false,
 };
