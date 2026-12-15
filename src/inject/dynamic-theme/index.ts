@@ -15,6 +15,7 @@ import {logInfo, logWarn} from '../utils/log';
 import type {AdoptedStyleSheetManager} from './adopted-style-manger';
 import {createAdoptedStyleSheetOverride, canHaveAdoptedStyleSheets} from './adopted-style-manger';
 import {combineFixes, findRelevantFix} from './fixes';
+import {getShadowImageSoftenCSS, observeImagesInRoot, startImageSoftening, stopImageSoftening, updateImageSoftenSVGAndCSS} from './image-soften';
 import {getStyleInjectionMode, injectStyleAway, removeStyleContainer} from './injection';
 import {overrideInlineStyle, getInlineOverrideStyle, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
 import {changeMetaThemeColorWhenAvailable, restoreMetaThemeColor} from './meta-theme-color';
@@ -295,7 +296,15 @@ function createStaticStyleOverrides() {
     staticStyleInjector.inject('user-agent', getModifiedUserAgentStyle(theme!, isIFrame!, theme!.styleSystemControls), 'beginning');
     staticStyleInjector.inject('text', theme!.useFont || theme!.textStroke > 0 ? createTextStyle(theme!) : '', 'beginning');
     staticStyleInjector.inject('invert', getInversionStyleValue(), 'beginning');
+    staticStyleInjector.inject('image-filters', updateImageSoftenSVGAndCSS(theme!), 'beginning');
     staticStyleInjector.inject('inline', getInlineOverrideStyle(), 'beginning');
+    const shadowImageSoftenCSS = getShadowImageSoftenCSS(theme!);
+    shadowRootsWithOverrides.forEach((root) => {
+        const shadowImgStyle = root.querySelector<HTMLStyleElement>('.darkreader--image-filters');
+        if (shadowImgStyle) {
+            shadowImgStyle.textContent = shadowImageSoftenCSS;
+        }
+    });
 
     const selectionColors = theme?.selectionColor ? getSelectionColor(theme) : null;
     const neutralBackgroundColor = modifyBackgroundColor(parseColorWithCache('#ffffff')!, theme!);
@@ -341,7 +350,11 @@ function createShadowStaticStyleOverridesInner(root: ShadowRoot) {
     const invertStyle = createOrUpdateStyle('darkreader--invert', root);
     invertStyle.textContent = getInversionStyleValue();
     root.insertBefore(invertStyle, overrideStyle.nextSibling);
+    const imgSoftenStyle = createOrUpdateStyle('darkreader--image-filters', root);
+    imgSoftenStyle.textContent = getShadowImageSoftenCSS(theme!);
+    root.insertBefore(imgSoftenStyle, invertStyle);
     shadowRootsWithOverrides.add(root);
+    observeImagesInRoot(root);
 }
 
 function delayedCreateShadowStaticStyleOverrides(root: ShadowRoot): void {
@@ -604,6 +617,8 @@ function watchForUpdates() {
 
     addDOMReadyListener(onDOMReady);
     setupDocumentPiPFontFix();
+    startImageSoftening(theme!, ignoredImageAnalysisSelectors, fixes && Array.isArray(fixes.invert) ? fixes.invert : []);
+    shadowRootsWithOverrides.forEach((root) => observeImagesInRoot(root));
 }
 
 function stopWatchingForUpdates() {
@@ -611,6 +626,7 @@ function stopWatchingForUpdates() {
     stopStylePositionWatchers();
     stopWatchingForStyleChanges();
     stopWatchingForInlineStyles();
+    stopImageSoftening(false);
     removeDOMReadyListener(onDOMReady);
     cleanReadyStateCompleteListeners();
 }
@@ -843,6 +859,18 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
             palette.border.forEach((color) => modifyBorderColor(color, theme!));
             palette.shadow.forEach((color) => modifyShadowColor(color, theme!));
             palette.gradient.forEach((color) => modifyGradientColor(color, theme!));
+            const imgSoftenCSS = updateImageSoftenSVGAndCSS(theme!);
+            const imgSoftenStyle = document.querySelector<HTMLStyleElement>('.darkreader--image-filters');
+            if (imgSoftenStyle) {
+                imgSoftenStyle.textContent = imgSoftenCSS;
+            }
+            const shadowImgCSS = getShadowImageSoftenCSS(theme!);
+            shadowRootsWithOverrides.forEach((root) => {
+                const shadowImgStyle = root.querySelector<HTMLStyleElement>('.darkreader--image-filters');
+                if (shadowImgStyle) {
+                    shadowImgStyle.textContent = shadowImgCSS;
+                }
+            });
             return;
         }
 
@@ -1007,6 +1035,7 @@ function setupDocumentPiPFontFix(): void {
 export function removeDynamicTheme(): void {
     document.documentElement.removeAttribute(`data-darkreader-mode`);
     document.documentElement.removeAttribute(`data-darkreader-scheme`);
+    stopImageSoftening(true);
     cleanDynamicThemeCache();
     removeNode(document.querySelector('.darkreader--fallback'));
     if (document.head) {
@@ -1014,6 +1043,7 @@ export function removeDynamicTheme(): void {
             '.darkreader--user-agent',
             '.darkreader--text',
             '.darkreader--invert',
+            '.darkreader--image-filters',
             '.darkreader--inline',
             '.darkreader--override',
             '.darkreader--variables',
@@ -1029,6 +1059,7 @@ export function removeDynamicTheme(): void {
     shadowRootsWithOverrides.forEach((root) => {
         removeNode(root.querySelector('.darkreader--inline'));
         removeNode(root.querySelector('.darkreader--override'));
+        removeNode(root.querySelector('.darkreader--image-filters'));
     });
     shadowRootsWithOverrides.clear();
     forEach(styleManagers.keys(), (el) => removeManager(el));
