@@ -22,8 +22,8 @@
     userAgent.includes("yabrowser");
     userAgent.includes("opr") || userAgent.includes("opera");
     const isEdge = userAgent.includes("edg");
-    platform.startsWith("win");
-    platform.startsWith("mac");
+    const isWindows = platform.startsWith("win");
+    const isMacOS = platform.startsWith("mac");
     const isMobile =
         isNavigatorDefined && navigator.userAgentData
             ? navigator.userAgentData.mobile
@@ -6486,6 +6486,993 @@
         };
     }
 
+    var ThemeEngine;
+    (function (ThemeEngine) {
+        ThemeEngine["cssFilter"] = "cssFilter";
+        ThemeEngine["svgFilter"] = "svgFilter";
+        ThemeEngine["staticTheme"] = "staticTheme";
+        ThemeEngine["dynamicTheme"] = "dynamicTheme";
+    })(ThemeEngine || (ThemeEngine = {}));
+
+    var AutomationMode;
+    (function (AutomationMode) {
+        AutomationMode["NONE"] = "";
+        AutomationMode["TIME"] = "time";
+        AutomationMode["SYSTEM"] = "system";
+        AutomationMode["LOCATION"] = "location";
+    })(AutomationMode || (AutomationMode = {}));
+
+    const DEFAULT_COLORS = {
+        darkScheme: {
+            background: "#181a1b",
+            text: "#e8e6e3"
+        },
+        lightScheme: {
+            background: "#dcdad7",
+            text: "#181a1b"
+        }
+    };
+    const DEFAULT_THEME = {
+        mode: 1,
+        brightness: 100,
+        contrast: 100,
+        grayscale: 0,
+        sepia: 0,
+        useFont: false,
+        fontFamily: isMacOS
+            ? "Helvetica Neue"
+            : isWindows
+              ? "Segoe UI"
+              : "Open Sans",
+        textStroke: 0,
+        engine: ThemeEngine.dynamicTheme,
+        stylesheet: "",
+        darkSchemeBackgroundColor: DEFAULT_COLORS.darkScheme.background,
+        darkSchemeTextColor: DEFAULT_COLORS.darkScheme.text,
+        lightSchemeBackgroundColor: DEFAULT_COLORS.lightScheme.background,
+        lightSchemeTextColor: DEFAULT_COLORS.lightScheme.text,
+        scrollbarColor: "",
+        selectionColor: "auto",
+        styleSystemControls: false,
+        lightColorScheme: "Default",
+        darkColorScheme: "Default",
+        immediateModify: false
+    };
+    const filterModeSites = [
+        "*.officeapps.live.com",
+        "*.sharepoint.com",
+        "docs.google.com",
+        "onedrive.live.com"
+    ];
+    ({
+        customThemes: filterModeSites.map((url) => {
+            const engine = ThemeEngine.cssFilter;
+            return {
+                url: [url],
+                theme: {...DEFAULT_THEME, engine},
+                builtIn: true
+            };
+        }),
+        automation: {
+            mode:
+                isEdge && isMobile ? AutomationMode.SYSTEM : AutomationMode.NONE
+        }
+    });
+
+    const IMG_ATTR = "data-darkreader-img";
+    const IMG_OVERRIDE_ATTR = "data-darkreader-img-override";
+    const IMG_FILTER_SVG_ID = "darkreader-image-filters";
+    const MIN_MAJOR_DIM = 48;
+    const MIN_MINOR_DIM = 16;
+    const DEFAULT_DOCUMENT_CHROMA_SCALE = 0.9;
+    function parseThemePoleRGB(hex, fallbackHex) {
+        const parsed = parse(hex || fallbackHex) ?? parse(fallbackHex);
+        return [parsed.r / 255, parsed.g / 255, parsed.b / 255];
+    }
+    function buildWhitePhotoTableValues(theme, steps = 16) {
+        const bgHex =
+            theme.darkSchemeBackgroundColor ||
+            DEFAULT_COLORS.darkScheme.background;
+        const fgHex =
+            theme.darkSchemeTextColor || DEFAULT_COLORS.darkScheme.text;
+        const bgParsed =
+            parse(bgHex) ?? parse(DEFAULT_COLORS.darkScheme.background);
+        const bgHSL = rgbToHSL(bgParsed);
+        const [fgR, fgG, fgB] = parseThemePoleRGB(
+            fgHex,
+            DEFAULT_COLORS.darkScheme.text
+        );
+        const baseCeiling = clamp(0.68 + bgHSL.l * 0.35, 0.7, 0.78);
+        const fgMean = (fgR + fgG + fgB) / 3;
+        const tintR = clamp((fgR - fgMean) * 0.25, -0.035, 0.035);
+        const tintG = clamp((fgG - fgMean) * 0.25, -0.035, 0.035);
+        const tintB = clamp((fgB - fgMean) * 0.25, -0.035, 0.035);
+        const ceilR = clamp(baseCeiling + tintR, 0.68, 0.82);
+        const ceilG = clamp(baseCeiling + tintG, 0.68, 0.82);
+        const ceilB = clamp(baseCeiling + tintB, 0.68, 0.82);
+        const buildChannel = (ceil) => {
+            const k = 1 - ceil;
+            const values = [];
+            for (let i = 0; i <= steps; i++) {
+                const x = i / steps;
+                const y = clamp(x - k * x * x * x, 0, 1);
+                values.push(y.toFixed(4));
+            }
+            return values.join(" ");
+        };
+        return {
+            r: buildChannel(ceilR),
+            g: buildChannel(ceilG),
+            b: buildChannel(ceilB),
+            ceilings: [ceilR, ceilG, ceilB]
+        };
+    }
+    function buildDocumentMatrixValues(
+        theme,
+        chromaScale = DEFAULT_DOCUMENT_CHROMA_SCALE
+    ) {
+        const [bgR, bgG, bgB] = parseThemePoleRGB(
+            theme.darkSchemeBackgroundColor,
+            DEFAULT_COLORS.darkScheme.background
+        );
+        const [fgR, fgG, fgB] = parseThemePoleRGB(
+            theme.darkSchemeTextColor,
+            DEFAULT_COLORS.darkScheme.text
+        );
+        const dR = fgR - bgR;
+        const dG = fgG - bgG;
+        const dB = fgB - bgB;
+        const s = chromaScale;
+        const kR = -(dR + s) / 3;
+        const kG = -(dG + s) / 3;
+        const kB = -(dB + s) / 3;
+        const rows = [
+            [kR + s, kR, kR, 0, fgR],
+            [kG, kG + s, kG, 0, fgG],
+            [kB, kB, kB + s, 0, fgB],
+            [0, 0, 0, 1, 0]
+        ];
+        return rows
+            .map((row) => row.map((v) => v.toFixed(4)).join(" "))
+            .join(" ");
+    }
+    function classifyImagePixels(
+        data,
+        width,
+        height,
+        naturalWidth,
+        naturalHeight
+    ) {
+        if (width <= 0 || height <= 0 || data.length < width * height * 4) {
+            return "none";
+        }
+        const majorDim = Math.max(naturalWidth, naturalHeight);
+        const minorDim = Math.min(naturalWidth, naturalHeight);
+        if (majorDim < MIN_MAJOR_DIM || minorDim < MIN_MINOR_DIM) {
+            return "none";
+        }
+        const totalPixels = width * height;
+        const isNearWhite = new Uint8Array(totalPixels);
+        const isOpaque = new Uint8Array(totalPixels);
+        let transparentCount = 0;
+        let opaqueCount = 0;
+        let nearWhiteCount = 0;
+        let lightNeutralCount = 0;
+        let borderOpaqueCount = 0;
+        let borderNearWhiteCount = 0;
+        let nonWhiteCount = 0;
+        const chromaticBins = new Set();
+        const allNonWhiteBins = new Set();
+        for (let y = 0; y < height; y++) {
+            const onBorderY = y === 0 || y === height - 1;
+            for (let x = 0; x < width; x++) {
+                const idx = y * width + x;
+                const p = idx * 4;
+                const r = data[p];
+                const g = data[p + 1];
+                const b = data[p + 2];
+                const a = data[p + 3];
+                if (a < 217) {
+                    transparentCount++;
+                    continue;
+                }
+                isOpaque[idx] = 1;
+                opaqueCount++;
+                const onBorder = onBorderY || x === 0 || x === width - 1;
+                if (onBorder) {
+                    borderOpaqueCount++;
+                }
+                const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+                const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+                const chroma = (maxC - minC) / 255;
+                const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+                if (lum >= 0.88 && chroma <= 0.08) {
+                    isNearWhite[idx] = 1;
+                    nearWhiteCount++;
+                    lightNeutralCount++;
+                    if (onBorder) {
+                        borderNearWhiteCount++;
+                    }
+                } else {
+                    if (lum >= 0.78 && chroma <= 0.08) {
+                        lightNeutralCount++;
+                    }
+                    nonWhiteCount++;
+                    const bin = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+                    allNonWhiteBins.add(bin);
+                    if (chroma > 0.12) {
+                        chromaticBins.add(bin);
+                    }
+                }
+            }
+        }
+        if (opaqueCount === 0) {
+            return "none";
+        }
+        if (transparentCount / totalPixels >= 0.15) {
+            return "none";
+        }
+        const nearWhiteRatio = nearWhiteCount / opaqueCount;
+        const lightNeutralRatio = lightNeutralCount / opaqueCount;
+        const borderNearWhiteRatio =
+            borderOpaqueCount > 0
+                ? borderNearWhiteCount / borderOpaqueCount
+                : 0;
+        const hasWhiteBackground =
+            (borderNearWhiteRatio >= 0.6 && nearWhiteRatio >= 0.25) ||
+            nearWhiteRatio >= 0.7;
+        if (!hasWhiteBackground) {
+            return "none";
+        }
+        if (nonWhiteCount / opaqueCount < 0.01) {
+            return "document";
+        }
+        let shadedInteriorCount = 0;
+        for (let y = 1; y < height - 1; y++) {
+            for (let x = 1; x < width - 1; x++) {
+                const idx = y * width + x;
+                if (!isOpaque[idx] || isNearWhite[idx]) {
+                    continue;
+                }
+                const up = idx - width;
+                const down = idx + width;
+                const left = idx - 1;
+                const right = idx + 1;
+                if (
+                    !isOpaque[up] ||
+                    isNearWhite[up] ||
+                    !isOpaque[down] ||
+                    isNearWhite[down] ||
+                    !isOpaque[left] ||
+                    isNearWhite[left] ||
+                    !isOpaque[right] ||
+                    isNearWhite[right]
+                ) {
+                    continue;
+                }
+                const p = idx * 4;
+                const r = data[p];
+                const g = data[p + 1];
+                const b = data[p + 2];
+                let maxDelta = 0;
+                const neighbors = [up, down, left, right];
+                for (let n = 0; n < 4; n++) {
+                    const np = neighbors[n] * 4;
+                    const dr = Math.abs(r - data[np]);
+                    const dg = Math.abs(g - data[np + 1]);
+                    const db = Math.abs(b - data[np + 2]);
+                    const d = dr > dg ? (dr > db ? dr : db) : dg > db ? dg : db;
+                    if (d > maxDelta) {
+                        maxDelta = d;
+                    }
+                }
+                if (maxDelta >= 10 && maxDelta <= 90) {
+                    shadedInteriorCount++;
+                }
+            }
+        }
+        const shadedInteriorRatio = shadedInteriorCount / nonWhiteCount;
+        const shadedOpaqueRatio = shadedInteriorCount / opaqueCount;
+        const isDocument =
+            (nearWhiteRatio >= 0.45 || lightNeutralRatio >= 0.55) &&
+            chromaticBins.size <= 18 &&
+            allNonWhiteBins.size <= 28 &&
+            shadedInteriorRatio < 0.18 &&
+            shadedOpaqueRatio < 0.07;
+        return isDocument ? "document" : "white-photo";
+    }
+    function getImageFilterIds(revision) {
+        return {
+            photoId: `darkreader-img-photo-${revision}`,
+            docId: `darkreader-img-doc-${revision}`
+        };
+    }
+    function getImageSoftenCSS(theme, revision) {
+        if (theme.mode !== 1) {
+            return "";
+        }
+        const {photoId, docId} = getImageFilterIds(revision);
+        return [
+            `img[${IMG_ATTR}="white-photo"] {`,
+            `    filter: url("#${photoId}") !important;`,
+            "}",
+            `img[${IMG_ATTR}="document"] {`,
+            `    filter: url("#${docId}") !important;`,
+            "}"
+        ].join("\n");
+    }
+    function getShadowImageSoftenCSS(theme) {
+        if (theme.mode !== 1) {
+            return "";
+        }
+        return [
+            `img[${IMG_ATTR}="white-photo"] {`,
+            "    filter: brightness(0.76) contrast(1.03) !important;",
+            "}",
+            `img[${IMG_ATTR}="document"] {`,
+            "    filter: invert(100%) hue-rotate(180deg) brightness(0.90) !important;",
+            "}"
+        ].join("\n");
+    }
+
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const MAX_ANALYSIS_PIXELS = 32 * 32;
+    const MAX_CACHE_ENTRIES = 500;
+    const MAX_CONCURRENT_FETCHES = 4;
+    let activeTheme = null;
+    let lastFilterSignature = "";
+    let filterRevision = 0;
+    let ignoredSelectors = [];
+    let invertedSelectors = [];
+    const classificationCache = new Map();
+    const inFlightClassifications = new Map();
+    const analyzedSrcByImg = new WeakMap();
+    const corsDeniedOrigins = new Set();
+    let observedImages = new WeakSet();
+    const visiblePendingImages = new WeakSet();
+    const watchedRoots = new Set();
+    const rootObservers = new Map();
+    let intersectionObserver = null;
+    let isWatching = false;
+    let analysisCanvas = null;
+    let analysisCtx = null;
+    let activeFetchCount = 0;
+    const fetchQueue = [];
+    function enqueueFetch(task) {
+        return new Promise((resolve, reject) => {
+            const run = () => {
+                activeFetchCount++;
+                task()
+                    .then(resolve, reject)
+                    .finally(() => {
+                        activeFetchCount--;
+                        const next = fetchQueue.shift();
+                        if (next) {
+                            next();
+                        }
+                    });
+            };
+            if (activeFetchCount < MAX_CONCURRENT_FETCHES) {
+                run();
+            } else {
+                fetchQueue.push(run);
+            }
+        });
+    }
+    function getAnalysisContext() {
+        if (!analysisCanvas || !analysisCtx) {
+            analysisCanvas = document.createElement("canvas");
+            analysisCanvas.width = 64;
+            analysisCanvas.height = 64;
+            analysisCtx = analysisCanvas.getContext("2d", {
+                willReadFrequently: true
+            });
+            analysisCtx.imageSmoothingEnabled = false;
+        }
+        return analysisCtx;
+    }
+    function resetAnalysisCanvas() {
+        analysisCanvas = null;
+        analysisCtx = null;
+    }
+    function getSampleDimensions(sw, sh) {
+        const k = Math.min(1, Math.sqrt(MAX_ANALYSIS_PIXELS / (sw * sh)));
+        const w = Math.max(1, Math.min(64, Math.ceil(sw * k)));
+        const h = Math.max(1, Math.min(64, Math.ceil(sh * k)));
+        return [w, h];
+    }
+    function classifyDrawable(drawable, naturalWidth, naturalHeight) {
+        const majorDim = Math.max(naturalWidth, naturalHeight);
+        const minorDim = Math.min(naturalWidth, naturalHeight);
+        if (majorDim < MIN_MAJOR_DIM || minorDim < MIN_MINOR_DIM) {
+            return "none";
+        }
+        const ctx = getAnalysisContext();
+        const [w, h] = getSampleDimensions(naturalWidth, naturalHeight);
+        if (analysisCanvas.width < w) {
+            analysisCanvas.width = w;
+        }
+        if (analysisCanvas.height < h) {
+            analysisCanvas.height = h;
+        }
+        ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(0, 0, w, h);
+        try {
+            ctx.drawImage(
+                drawable,
+                0,
+                0,
+                naturalWidth,
+                naturalHeight,
+                0,
+                0,
+                w,
+                h
+            );
+            const imageData = ctx.getImageData(0, 0, w, h);
+            return classifyImagePixels(
+                imageData.data,
+                w,
+                h,
+                naturalWidth,
+                naturalHeight
+            );
+        } catch (err) {
+            resetAnalysisCanvas();
+            throw err;
+        }
+    }
+    function isLikelyOriginClean(img, src) {
+        if (src.startsWith("data:") || src.startsWith("blob:")) {
+            return true;
+        }
+        if (
+            img.crossOrigin === "anonymous" ||
+            img.crossOrigin === "use-credentials"
+        ) {
+            return true;
+        }
+        try {
+            return new URL(src, location.href).origin === location.origin;
+        } catch {
+            return false;
+        }
+    }
+    function dataURLToBlobSync(dataURL) {
+        const colonIndex = dataURL.indexOf(":");
+        const semicolonIndex = dataURL.indexOf(";", colonIndex + 1);
+        const commaIndex = dataURL.indexOf(",", semicolonIndex + 1);
+        if (colonIndex < 0 || semicolonIndex < 0 || commaIndex < 0) {
+            return null;
+        }
+        const mediaType = dataURL.substring(colonIndex + 1, semicolonIndex);
+        const encoding = dataURL
+            .substring(semicolonIndex + 1, commaIndex)
+            .toLowerCase();
+        if (encoding !== "base64" || !mediaType) {
+            return null;
+        }
+        let base64Content = dataURL.substring(commaIndex + 1);
+        if (base64Content.includes("%")) {
+            base64Content = decodeURIComponent(base64Content);
+        }
+        const binary = atob(base64Content);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return new Blob([bytes], {type: mediaType});
+    }
+    function loadBitmapOrImage(blob) {
+        if (
+            blob.type !== "image/svg+xml" &&
+            typeof createImageBitmap === "function"
+        ) {
+            return createImageBitmap(blob).catch(() => loadImageFromBlob(blob));
+        }
+        return loadImageFromBlob(blob);
+    }
+    function loadImageFromBlob(blob) {
+        return new Promise((resolve, reject) => {
+            const objectURL = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(objectURL);
+                resolve(img);
+            };
+            img.onerror = () => {
+                URL.revokeObjectURL(objectURL);
+                reject(new Error("Failed to decode image blob"));
+            };
+            img.src = objectURL;
+        });
+    }
+    function loadImageFromDataURL(dataURL) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () =>
+                reject(new Error("Failed to decode image data URL"));
+            img.src = dataURL;
+        });
+    }
+    async function decodeAndClassifyBlob(blob) {
+        const drawable = await loadBitmapOrImage(blob);
+        try {
+            const nw =
+                drawable instanceof HTMLImageElement
+                    ? drawable.naturalWidth
+                    : drawable.width;
+            const nh =
+                drawable instanceof HTMLImageElement
+                    ? drawable.naturalHeight
+                    : drawable.height;
+            return classifyDrawable(drawable, nw, nh);
+        } finally {
+            if (!(drawable instanceof HTMLImageElement)) {
+                drawable.close();
+            }
+        }
+    }
+    async function fetchAndClassifyRemote(url) {
+        if (!url || url.startsWith("data:") || url.startsWith("blob:")) {
+            return "none";
+        }
+        let origin = "";
+        try {
+            origin = new URL(url, location.href).origin;
+        } catch {
+            return "none";
+        }
+        if (!corsDeniedOrigins.has(origin)) {
+            try {
+                const response = await fetch(url, {
+                    mode: "cors",
+                    cache: "force-cache",
+                    credentials: "omit"
+                });
+                if (response.ok) {
+                    const blob = await response.blob();
+                    return await decodeAndClassifyBlob(blob);
+                }
+            } catch {
+                if (corsDeniedOrigins.size < 200) {
+                    corsDeniedOrigins.add(origin);
+                }
+            }
+        }
+        try {
+            const dataURL = await bgFetch({
+                url,
+                responseType: "data-url",
+                origin: location.origin
+            });
+            if (!dataURL || !dataURL.startsWith("data:image/")) {
+                return "none";
+            }
+            const blob = dataURLToBlobSync(dataURL);
+            if (blob) {
+                return await decodeAndClassifyBlob(blob);
+            }
+            const decoded = await loadImageFromDataURL(dataURL);
+            return classifyDrawable(
+                decoded,
+                decoded.naturalWidth,
+                decoded.naturalHeight
+            );
+        } catch (err) {
+            logWarn(`Image soften fetch skipped for ${url}:`, err);
+            return "none";
+        }
+    }
+    function cacheSet(src, kind) {
+        if (classificationCache.size >= MAX_CACHE_ENTRIES) {
+            const oldestKey = classificationCache.keys().next().value;
+            if (oldestKey !== undefined) {
+                classificationCache.delete(oldestKey);
+            }
+        }
+        classificationCache.set(src, kind);
+    }
+    function matchesAnySelector(el, selectors, includeAncestors) {
+        for (let i = 0; i < selectors.length; i++) {
+            try {
+                if (
+                    includeAncestors
+                        ? Boolean(el.closest(selectors[i]))
+                        : el.matches(selectors[i])
+                ) {
+                    return true;
+                }
+            } catch {}
+        }
+        return false;
+    }
+    function hasSiteAppliedFilter(img) {
+        if (img.hasAttribute(IMG_ATTR)) {
+            return false;
+        }
+        if (img.style.filter && img.style.filter !== "none") {
+            return true;
+        }
+        try {
+            const computed = getComputedStyle(img).filter;
+            return Boolean(computed && computed !== "none");
+        } catch {
+            return false;
+        }
+    }
+    function applyKindToImg(img, kind) {
+        if (kind === "none") {
+            img.removeAttribute(IMG_ATTR);
+        } else if (img.getAttribute(IMG_ATTR) !== kind) {
+            img.setAttribute(IMG_ATTR, kind);
+        }
+    }
+    function analyzeImgElement(img) {
+        if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+            return;
+        }
+        if (!img.isConnected) {
+            return;
+        }
+        if (img.hasAttribute(IMG_OVERRIDE_ATTR)) {
+            return;
+        }
+        if (
+            !img.complete ||
+            img.naturalWidth === 0 ||
+            img.naturalHeight === 0
+        ) {
+            visiblePendingImages.add(img);
+            return;
+        }
+        const src = img.currentSrc || img.src;
+        if (!src) {
+            return;
+        }
+        if (analyzedSrcByImg.get(img) === src) {
+            return;
+        }
+        const majorDim = Math.max(img.naturalWidth, img.naturalHeight);
+        const minorDim = Math.min(img.naturalWidth, img.naturalHeight);
+        if (majorDim < MIN_MAJOR_DIM || minorDim < MIN_MINOR_DIM) {
+            analyzedSrcByImg.set(img, src);
+            applyKindToImg(img, "none");
+            return;
+        }
+        if (
+            matchesAnySelector(img, ignoredSelectors, false) ||
+            matchesAnySelector(img, invertedSelectors, true) ||
+            hasSiteAppliedFilter(img)
+        ) {
+            analyzedSrcByImg.set(img, src);
+            applyKindToImg(img, "none");
+            return;
+        }
+        const cached = classificationCache.get(src);
+        if (cached !== undefined) {
+            analyzedSrcByImg.set(img, src);
+            applyKindToImg(img, cached);
+            return;
+        }
+        if (isLikelyOriginClean(img, src)) {
+            try {
+                const kind = classifyDrawable(
+                    img,
+                    img.naturalWidth,
+                    img.naturalHeight
+                );
+                cacheSet(src, kind);
+                analyzedSrcByImg.set(img, src);
+                applyKindToImg(img, kind);
+                return;
+            } catch {}
+        }
+        let pending = inFlightClassifications.get(src);
+        if (!pending) {
+            pending = enqueueFetch(() => fetchAndClassifyRemote(src))
+                .then((kind) => {
+                    cacheSet(src, kind);
+                    return kind;
+                })
+                .catch(() => "none")
+                .finally(() => {
+                    inFlightClassifications.delete(src);
+                });
+            inFlightClassifications.set(src, pending);
+        }
+        pending.then((kind) => {
+            if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+                return;
+            }
+            if (!img.isConnected || img.hasAttribute(IMG_OVERRIDE_ATTR)) {
+                return;
+            }
+            if ((img.currentSrc || img.src) !== src) {
+                return;
+            }
+            analyzedSrcByImg.set(img, src);
+            applyKindToImg(img, kind);
+        });
+    }
+    function registerImg(img) {
+        if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+            return;
+        }
+        if (observedImages.has(img)) {
+            return;
+        }
+        observedImages.add(img);
+        if (intersectionObserver) {
+            intersectionObserver.observe(img);
+        } else {
+            analyzeImgElement(img);
+        }
+    }
+    function scanNodeForImages(node) {
+        if (node instanceof HTMLImageElement) {
+            registerImg(node);
+            return;
+        }
+        if (
+            node instanceof Element ||
+            node instanceof Document ||
+            node instanceof ShadowRoot
+        ) {
+            const imgs = node.querySelectorAll("img");
+            for (let i = 0; i < imgs.length; i++) {
+                registerImg(imgs[i]);
+            }
+        }
+    }
+    const onCaptureLoad = (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLImageElement)) {
+            return;
+        }
+        if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+            return;
+        }
+        if (visiblePendingImages.has(target)) {
+            visiblePendingImages.delete(target);
+            analyzedSrcByImg.delete(target);
+            analyzeImgElement(target);
+        } else if (!observedImages.has(target)) {
+            registerImg(target);
+        }
+    };
+    const onAltShiftClick = (event) => {
+        const mouse = event;
+        if (!mouse.altKey || !mouse.shiftKey) {
+            return;
+        }
+        if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+            return;
+        }
+        const target = mouse.target;
+        if (!(target instanceof HTMLImageElement)) {
+            return;
+        }
+        mouse.preventDefault();
+        mouse.stopPropagation();
+        const current = target.getAttribute(IMG_ATTR) ?? "none";
+        const next =
+            current === "none"
+                ? "white-photo"
+                : current === "white-photo"
+                  ? "document"
+                  : "none";
+        target.setAttribute(IMG_OVERRIDE_ATTR, next);
+        applyKindToImg(target, next);
+    };
+    function observeImagesInRoot(root) {
+        if (watchedRoots.has(root)) {
+            if (isWatching && activeTheme?.mode === 1) {
+                scanNodeForImages(root);
+            }
+            return;
+        }
+        watchedRoots.add(root);
+        root.addEventListener("load", onCaptureLoad, true);
+        root.addEventListener("click", onAltShiftClick, true);
+        const observer = new MutationObserver((mutations) => {
+            if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+                return;
+            }
+            for (let i = 0; i < mutations.length; i++) {
+                const mutation = mutations[i];
+                if (mutation.type === "childList") {
+                    mutation.addedNodes.forEach((added) =>
+                        scanNodeForImages(added)
+                    );
+                } else if (
+                    mutation.type === "attributes" &&
+                    mutation.target instanceof HTMLImageElement
+                ) {
+                    const img = mutation.target;
+                    const src = img.currentSrc || img.src;
+                    if (analyzedSrcByImg.get(img) !== src) {
+                        analyzedSrcByImg.delete(img);
+                        if (!img.hasAttribute(IMG_OVERRIDE_ATTR)) {
+                            applyKindToImg(img, "none");
+                        }
+                        if (img.complete && img.naturalWidth > 0) {
+                            analyzeImgElement(img);
+                        } else {
+                            visiblePendingImages.add(img);
+                        }
+                    }
+                }
+            }
+        });
+        const targetNode =
+            root instanceof Document ? root.documentElement : root;
+        if (targetNode) {
+            observer.observe(targetNode, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ["src", "srcset"]
+            });
+        }
+        rootObservers.set(root, observer);
+        if (isWatching && activeTheme?.mode === 1) {
+            scanNodeForImages(root);
+        }
+    }
+    function createOrUpdateFilterSVG(theme, revision) {
+        const target = document.head || document.documentElement;
+        if (!target) {
+            return;
+        }
+        const {photoId, docId} = getImageFilterIds(revision);
+        const tables = buildWhitePhotoTableValues(theme);
+        const docMatrix = buildDocumentMatrixValues(theme);
+        let svg = document.getElementById(IMG_FILTER_SVG_ID);
+        if (!svg) {
+            svg = document.createElementNS(SVG_NS, "svg");
+            svg.id = IMG_FILTER_SVG_ID;
+            svg.classList.add("darkreader");
+            svg.setAttribute("aria-hidden", "true");
+            svg.style.position = "fixed";
+            svg.style.width = "0";
+            svg.style.height = "0";
+            svg.style.overflow = "hidden";
+            svg.style.pointerEvents = "none";
+            target.appendChild(svg);
+        }
+        while (svg.firstChild) {
+            svg.removeChild(svg.firstChild);
+        }
+        const defs = document.createElementNS(SVG_NS, "defs");
+        const photoFilter = document.createElementNS(SVG_NS, "filter");
+        photoFilter.id = photoId;
+        photoFilter.setAttribute("color-interpolation-filters", "sRGB");
+        photoFilter.setAttribute("x", "0%");
+        photoFilter.setAttribute("y", "0%");
+        photoFilter.setAttribute("width", "100%");
+        photoFilter.setAttribute("height", "100%");
+        const transfer = document.createElementNS(
+            SVG_NS,
+            "feComponentTransfer"
+        );
+        const funcR = document.createElementNS(SVG_NS, "feFuncR");
+        funcR.setAttribute("type", "table");
+        funcR.setAttribute("tableValues", tables.r);
+        const funcG = document.createElementNS(SVG_NS, "feFuncG");
+        funcG.setAttribute("type", "table");
+        funcG.setAttribute("tableValues", tables.g);
+        const funcB = document.createElementNS(SVG_NS, "feFuncB");
+        funcB.setAttribute("type", "table");
+        funcB.setAttribute("tableValues", tables.b);
+        transfer.appendChild(funcR);
+        transfer.appendChild(funcG);
+        transfer.appendChild(funcB);
+        photoFilter.appendChild(transfer);
+        const docFilter = document.createElementNS(SVG_NS, "filter");
+        docFilter.id = docId;
+        docFilter.setAttribute("color-interpolation-filters", "sRGB");
+        docFilter.setAttribute("x", "0%");
+        docFilter.setAttribute("y", "0%");
+        docFilter.setAttribute("width", "100%");
+        docFilter.setAttribute("height", "100%");
+        const colorMatrix = document.createElementNS(SVG_NS, "feColorMatrix");
+        colorMatrix.setAttribute("type", "matrix");
+        colorMatrix.setAttribute("values", docMatrix);
+        docFilter.appendChild(colorMatrix);
+        defs.appendChild(photoFilter);
+        defs.appendChild(docFilter);
+        svg.appendChild(defs);
+    }
+    function updateImageSoftenSVGAndCSS(theme) {
+        activeTheme = theme;
+        if (theme.mode !== 1) {
+            removeNode(document.getElementById(IMG_FILTER_SVG_ID));
+            lastFilterSignature = "";
+            return "";
+        }
+        const signature = `${theme.darkSchemeBackgroundColor}|${theme.darkSchemeTextColor}`;
+        if (
+            signature !== lastFilterSignature ||
+            !document.getElementById(IMG_FILTER_SVG_ID)
+        ) {
+            filterRevision++;
+            lastFilterSignature = signature;
+            createOrUpdateFilterSVG(theme, filterRevision);
+        }
+        return getImageSoftenCSS(theme, filterRevision);
+    }
+    function startImageSoftening(theme, ignoreImageSelectors, invertSelectors) {
+        activeTheme = theme;
+        ignoredSelectors = ignoreImageSelectors;
+        invertedSelectors = invertSelectors;
+        if (theme.mode !== 1) {
+            pauseImageSoftening();
+            return;
+        }
+        isWatching = true;
+        if (
+            !intersectionObserver &&
+            typeof IntersectionObserver !== "undefined"
+        ) {
+            intersectionObserver = new IntersectionObserver(
+                (entries) => {
+                    if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+                        return;
+                    }
+                    for (let i = 0; i < entries.length; i++) {
+                        const entry = entries[i];
+                        if (
+                            entry.isIntersecting &&
+                            entry.target instanceof HTMLImageElement
+                        ) {
+                            analyzeImgElement(entry.target);
+                        }
+                    }
+                },
+                {
+                    rootMargin: "250px 0px",
+                    threshold: 0
+                }
+            );
+        }
+        observeImagesInRoot(document);
+        watchedRoots.forEach((root) => scanNodeForImages(root));
+    }
+    function pauseImageSoftening() {
+        isWatching = false;
+        intersectionObserver?.disconnect();
+        intersectionObserver = null;
+        observedImages = new WeakSet();
+    }
+    function stopImageSoftening(clearAttributes = true) {
+        pauseImageSoftening();
+        rootObservers.forEach((observer) => observer.disconnect());
+        rootObservers.clear();
+        watchedRoots.forEach((root) => {
+            root.removeEventListener("load", onCaptureLoad, true);
+            root.removeEventListener("click", onAltShiftClick, true);
+            if (clearAttributes) {
+                root.querySelectorAll(
+                    `img[${IMG_ATTR}], img[${IMG_OVERRIDE_ATTR}]`
+                ).forEach((el) => {
+                    el.removeAttribute(IMG_ATTR);
+                    el.removeAttribute(IMG_OVERRIDE_ATTR);
+                });
+            }
+        });
+        watchedRoots.clear();
+        removeNode(document.getElementById(IMG_FILTER_SVG_ID));
+        lastFilterSignature = "";
+        activeTheme = null;
+        ignoredSelectors = [];
+        invertedSelectors = [];
+        resetAnalysisCanvas();
+        inFlightClassifications.clear();
+        fetchQueue.splice(0);
+    }
+
     const hostsBreakingOnStylePosition = [
         "chat.google.com",
         "gogoprivate.com",
@@ -8806,10 +9793,24 @@
             "beginning"
         );
         staticStyleInjector.inject(
+            "image-filters",
+            updateImageSoftenSVGAndCSS(theme),
+            "beginning"
+        );
+        staticStyleInjector.inject(
             "inline",
             getInlineOverrideStyle(),
             "beginning"
         );
+        const shadowImageSoftenCSS = getShadowImageSoftenCSS(theme);
+        shadowRootsWithOverrides.forEach((root) => {
+            const shadowImgStyle = root.querySelector(
+                ".darkreader--image-filters"
+            );
+            if (shadowImgStyle) {
+                shadowImgStyle.textContent = shadowImageSoftenCSS;
+            }
+        });
         const selectionColors = theme?.selectionColor
             ? getSelectionColor(theme)
             : null;
@@ -8875,7 +9876,14 @@
         const invertStyle = createOrUpdateStyle$1("darkreader--invert", root);
         invertStyle.textContent = getInversionStyleValue();
         root.insertBefore(invertStyle, overrideStyle.nextSibling);
+        const imgSoftenStyle = createOrUpdateStyle$1(
+            "darkreader--image-filters",
+            root
+        );
+        imgSoftenStyle.textContent = getShadowImageSoftenCSS(theme);
+        root.insertBefore(imgSoftenStyle, invertStyle);
         shadowRootsWithOverrides.add(root);
+        observeImagesInRoot(root);
     }
     function delayedCreateShadowStaticStyleOverrides(root) {
         const observer = new MutationObserver((mutations, observer) => {
@@ -9145,12 +10153,19 @@
         );
         addDOMReadyListener(onDOMReady);
         setupDocumentPiPFontFix();
+        startImageSoftening(
+            theme,
+            ignoredImageAnalysisSelectors,
+            fixes && Array.isArray(fixes.invert) ? fixes.invert : []
+        );
+        shadowRootsWithOverrides.forEach((root) => observeImagesInRoot(root));
     }
     function stopWatchingForUpdates() {
         styleManagers.forEach((manager) => manager.pause());
         stopStylePositionWatchers();
         stopWatchingForStyleChanges();
         stopWatchingForInlineStyles();
+        stopImageSoftening(false);
         removeDOMReadyListener(onDOMReady);
         cleanReadyStateCompleteListeners();
     }
@@ -9386,6 +10401,22 @@
                 palette.gradient.forEach((color) =>
                     modifyGradientColor(color, theme)
                 );
+                const imgSoftenCSS = updateImageSoftenSVGAndCSS(theme);
+                const imgSoftenStyle = document.querySelector(
+                    ".darkreader--image-filters"
+                );
+                if (imgSoftenStyle) {
+                    imgSoftenStyle.textContent = imgSoftenCSS;
+                }
+                const shadowImgCSS = getShadowImageSoftenCSS(theme);
+                shadowRootsWithOverrides.forEach((root) => {
+                    const shadowImgStyle = root.querySelector(
+                        ".darkreader--image-filters"
+                    );
+                    if (shadowImgStyle) {
+                        shadowImgStyle.textContent = shadowImgCSS;
+                    }
+                });
                 return;
             }
             clearColorPalette();
@@ -9552,6 +10583,7 @@
     function removeDynamicTheme() {
         document.documentElement.removeAttribute(`data-darkreader-mode`);
         document.documentElement.removeAttribute(`data-darkreader-scheme`);
+        stopImageSoftening(true);
         cleanDynamicThemeCache();
         removeNode(document.querySelector(".darkreader--fallback"));
         if (document.head) {
@@ -9559,6 +10591,7 @@
                 ".darkreader--user-agent",
                 ".darkreader--text",
                 ".darkreader--invert",
+                ".darkreader--image-filters",
                 ".darkreader--inline",
                 ".darkreader--override",
                 ".darkreader--variables",
@@ -9575,6 +10608,7 @@
         shadowRootsWithOverrides.forEach((root) => {
             removeNode(root.querySelector(".darkreader--inline"));
             removeNode(root.querySelector(".darkreader--override"));
+            removeNode(root.querySelector(".darkreader--image-filters"));
         });
         shadowRootsWithOverrides.clear();
         forEach(styleManagers.keys(), (el) => removeManager(el));
