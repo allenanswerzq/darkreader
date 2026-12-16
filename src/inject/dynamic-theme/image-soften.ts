@@ -24,6 +24,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_ANALYSIS_PIXELS = 32 * 32;
 const MAX_CACHE_ENTRIES = 500;
 const MAX_CONCURRENT_FETCHES = 4;
+const SCROLL_SETTLE_MS = 100;
+const MAX_SCROLL_DEFER_MS = 500;
+const FLUSH_TIME_BUDGET_MS = 3;
 
 let activeTheme: Theme | null = null;
 let lastFilterSignature = '';
@@ -45,6 +48,12 @@ let intersectionObserver: IntersectionObserver | null = null;
 let isWatching = false;
 let analysisCanvas: HTMLCanvasElement | null = null;
 let analysisCtx: CanvasRenderingContext2D | null = null;
+const pendingAnalyzeQueue = new Set<HTMLImageElement>();
+let flushTimer: number | null = null;
+let flushIdleId: number | null = null;
+let lastScrollTime = 0;
+let firstDeferredTime = 0;
+let isScrollListening = false;
 
 let activeFetchCount = 0;
 const fetchQueue: Array<() => void> = [];
@@ -286,6 +295,13 @@ function matchesAnySelector(el: Element, selectors: string[], includeAncestors: 
     return false;
 }
 
+function hasInlineSiteFilter(img: HTMLImageElement): boolean {
+    if (img.hasAttribute(IMG_ATTR)) {
+        return false;
+    }
+    return Boolean(img.style.filter && img.style.filter !== 'none');
+}
+
 function hasSiteAppliedFilter(img: HTMLImageElement): boolean {
     if (img.hasAttribute(IMG_ATTR)) {
         return false;
@@ -303,9 +319,108 @@ function hasSiteAppliedFilter(img: HTMLImageElement): boolean {
 
 function applyKindToImg(img: HTMLImageElement, kind: ImgKind): void {
     if (kind === 'none') {
-        img.removeAttribute(IMG_ATTR);
+        if (img.hasAttribute(IMG_ATTR)) {
+            img.removeAttribute(IMG_ATTR);
+        }
     } else if (img.getAttribute(IMG_ATTR) !== kind) {
         img.setAttribute(IMG_ATTR, kind);
+    }
+}
+
+function applyClassifiedKind(img: HTMLImageElement, src: string, kind: ImgKind): void {
+    analyzedSrcByImg.set(img, src);
+    if (kind !== 'none' && hasSiteAppliedFilter(img)) {
+        applyKindToImg(img, 'none');
+        return;
+    }
+    applyKindToImg(img, kind);
+}
+
+const onScrollActivity = (): void => {
+    lastScrollTime = performance.now();
+};
+
+function clearScheduledFlush(): void {
+    if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+    if (flushIdleId !== null && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(flushIdleId);
+        flushIdleId = null;
+    }
+}
+
+function scheduleFlush(): void {
+    if (flushTimer !== null || flushIdleId !== null || pendingAnalyzeQueue.size === 0) {
+        return;
+    }
+    const now = performance.now();
+    const sinceScroll = lastScrollTime > 0 ? now - lastScrollTime : SCROLL_SETTLE_MS;
+    const deferredFor = firstDeferredTime > 0 ? now - firstDeferredTime : 0;
+    if (sinceScroll < SCROLL_SETTLE_MS && deferredFor < MAX_SCROLL_DEFER_MS) {
+        const waitMs = Math.min(SCROLL_SETTLE_MS - sinceScroll, MAX_SCROLL_DEFER_MS - deferredFor);
+        flushTimer = window.setTimeout(() => {
+            flushTimer = null;
+            scheduleFlush();
+        }, Math.max(16, Math.ceil(waitMs)));
+        return;
+    }
+    if (typeof requestIdleCallback === 'function') {
+        flushIdleId = requestIdleCallback(() => {
+            flushIdleId = null;
+            flushPendingAnalyzeQueue();
+        }, {timeout: 50});
+    } else {
+        flushTimer = window.setTimeout(() => {
+            flushTimer = null;
+            flushPendingAnalyzeQueue();
+        }, 16);
+    }
+}
+
+function scheduleAnalyzeImg(img: HTMLImageElement): void {
+    if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+        return;
+    }
+    if (pendingAnalyzeQueue.size === 0) {
+        firstDeferredTime = performance.now();
+    }
+    pendingAnalyzeQueue.add(img);
+    scheduleFlush();
+}
+
+function flushPendingAnalyzeQueue(): void {
+    if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
+        pendingAnalyzeQueue.clear();
+        firstDeferredTime = 0;
+        return;
+    }
+    const start = performance.now();
+    const sinceScroll = lastScrollTime > 0 ? start - lastScrollTime : SCROLL_SETTLE_MS;
+    const deferredFor = firstDeferredTime > 0 ? start - firstDeferredTime : 0;
+    if (sinceScroll < SCROLL_SETTLE_MS && deferredFor < MAX_SCROLL_DEFER_MS) {
+        scheduleFlush();
+        return;
+    }
+    const iterator = pendingAnalyzeQueue.values();
+    while (pendingAnalyzeQueue.size > 0) {
+        const next = iterator.next();
+        if (next.done) {
+            break;
+        }
+        const img = next.value;
+        pendingAnalyzeQueue.delete(img);
+        analyzeImgElement(img);
+        if (performance.now() - start >= FLUSH_TIME_BUDGET_MS) {
+            break;
+        }
+    }
+    if (pendingAnalyzeQueue.size > 0) {
+        firstDeferredTime = performance.now();
+        scheduleFlush();
+    } else {
+        firstDeferredTime = 0;
     }
 }
 
@@ -342,7 +457,7 @@ function analyzeImgElement(img: HTMLImageElement): void {
     if (
         matchesAnySelector(img, ignoredSelectors, false) ||
         matchesAnySelector(img, invertedSelectors, true) ||
-        hasSiteAppliedFilter(img)
+        hasInlineSiteFilter(img)
     ) {
         analyzedSrcByImg.set(img, src);
         applyKindToImg(img, 'none');
@@ -351,8 +466,7 @@ function analyzeImgElement(img: HTMLImageElement): void {
 
     const cached = classificationCache.get(src);
     if (cached !== undefined) {
-        analyzedSrcByImg.set(img, src);
-        applyKindToImg(img, cached);
+        applyClassifiedKind(img, src, cached);
         return;
     }
 
@@ -361,8 +475,7 @@ function analyzeImgElement(img: HTMLImageElement): void {
         try {
             const kind = classifyDrawable(img, img.naturalWidth, img.naturalHeight);
             cacheSet(src, kind);
-            analyzedSrcByImg.set(img, src);
-            applyKindToImg(img, kind);
+            applyClassifiedKind(img, src, kind);
             return;
         } catch {
             // Canvas tainted (e.g. same-origin redirect to cross-origin); use async fetch path.
@@ -393,8 +506,11 @@ function analyzeImgElement(img: HTMLImageElement): void {
         if ((img.currentSrc || img.src) !== src) {
             return;
         }
-        analyzedSrcByImg.set(img, src);
-        applyKindToImg(img, kind);
+        if (kind !== 'none' && lastScrollTime > 0 && performance.now() - lastScrollTime < SCROLL_SETTLE_MS) {
+            scheduleAnalyzeImg(img);
+            return;
+        }
+        applyClassifiedKind(img, src, kind);
     });
 }
 
@@ -409,7 +525,7 @@ function registerImg(img: HTMLImageElement): void {
     if (intersectionObserver) {
         intersectionObserver.observe(img);
     } else {
-        analyzeImgElement(img);
+        scheduleAnalyzeImg(img);
     }
 }
 
@@ -437,7 +553,7 @@ const onCaptureLoad = (event: Event): void => {
     if (visiblePendingImages.has(target)) {
         visiblePendingImages.delete(target);
         analyzedSrcByImg.delete(target);
-        analyzeImgElement(target);
+        scheduleAnalyzeImg(target);
     } else if (!observedImages.has(target)) {
         registerImg(target);
     }
@@ -492,7 +608,7 @@ export function observeImagesInRoot(root: Document | ShadowRoot): void {
                         applyKindToImg(img, 'none');
                     }
                     if (img.complete && img.naturalWidth > 0) {
-                        analyzeImgElement(img);
+                        scheduleAnalyzeImg(img);
                     } else {
                         visiblePendingImages.add(img);
                     }
@@ -618,6 +734,10 @@ export function startImageSoftening(
     }
 
     isWatching = true;
+    if (!isScrollListening && typeof window !== 'undefined') {
+        window.addEventListener('scroll', onScrollActivity, {capture: true, passive: true});
+        isScrollListening = true;
+    }
     if (!intersectionObserver && typeof IntersectionObserver !== 'undefined') {
         intersectionObserver = new IntersectionObserver((entries) => {
             if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
@@ -626,7 +746,7 @@ export function startImageSoftening(
             for (let i = 0; i < entries.length; i++) {
                 const entry = entries[i];
                 if (entry.isIntersecting && entry.target instanceof HTMLImageElement) {
-                    analyzeImgElement(entry.target);
+                    scheduleAnalyzeImg(entry.target);
                 }
             }
         }, {
@@ -644,6 +764,14 @@ function pauseImageSoftening(): void {
     intersectionObserver?.disconnect();
     intersectionObserver = null;
     observedImages = new WeakSet<HTMLImageElement>();
+    clearScheduledFlush();
+    pendingAnalyzeQueue.clear();
+    firstDeferredTime = 0;
+    lastScrollTime = 0;
+    if (isScrollListening && typeof window !== 'undefined') {
+        window.removeEventListener('scroll', onScrollActivity, true);
+        isScrollListening = false;
+    }
 }
 
 export function stopImageSoftening(clearAttributes = true): void {
