@@ -544,6 +544,7 @@
     }
 
     const STORAGE_KEY_WAS_ENABLED_FOR_HOST = "__darkreader__wasEnabledForHost";
+    const STORAGE_KEY_DARK_PAGE_SURFACE = "__darkreader__darkPageSurface";
     const STORAGE_KEY_IMAGE_DETAILS_LIST = "__darkreader__imageDetails_v2_list";
     const STORAGE_KEY_IMAGE_DETAILS_PREFIX = "__darkreader__imageDetails_v2_";
     const STORAGE_KEY_CSS_FETCH_PREFIX = "__darkreader__cssFetch_";
@@ -553,6 +554,21 @@
                 STORAGE_KEY_WAS_ENABLED_FOR_HOST,
                 value ? "true" : "false"
             );
+        } catch (err) {}
+    }
+    function readDarkPageSurface() {
+        try {
+            return sessionStorage.getItem(STORAGE_KEY_DARK_PAGE_SURFACE);
+        } catch (err) {}
+        return null;
+    }
+    function writeDarkPageSurface(color) {
+        try {
+            if (color) {
+                sessionStorage.setItem(STORAGE_KEY_DARK_PAGE_SURFACE, color);
+            } else {
+                sessionStorage.removeItem(STORAGE_KEY_DARK_PAGE_SURFACE);
+            }
         } catch (err) {}
     }
     let imageCacheTimeout = 0;
@@ -2906,6 +2922,15 @@
     function clearColorModificationCache() {
         colorModificationCache.clear();
     }
+    let darkPageSurface = null;
+    function setDarkPageSurface(surface) {
+        darkPageSurface = surface;
+    }
+    function getDarkPageSurfaceKey() {
+        return darkPageSurface
+            ? `${darkPageSurface.h},${darkPageSurface.s},${darkPageSurface.l}`
+            : "";
+    }
     const rgbCacheKeys = ["r", "g", "b", "a"];
     const themeCacheKeys = [
         "mode",
@@ -2926,7 +2951,7 @@
         themeCacheKeys.forEach((key) => {
             resultId += `${theme[key]};`;
         });
-        resultId += `${poleA};${poleB}`;
+        resultId += `${poleA};${poleB};${getDarkPageSurfaceKey()}`;
         return resultId;
     }
     function modifyColorWithCache(
@@ -2975,6 +3000,18 @@
     const NEUTRAL_CHROMA_THRESHOLD = 0.06;
     function getChroma(s, l) {
         return (1 - Math.abs(2 * l - 1)) * s;
+    }
+    function isTintedLikePage(h, chroma) {
+        if (!darkPageSurface) {
+            return false;
+        }
+        const hueDiff = Math.abs(h - darkPageSurface.h);
+        const pageChroma = getChroma(darkPageSurface.s, darkPageSurface.l);
+        return (
+            pageChroma > 0.02 &&
+            Math.min(hueDiff, 360 - hueDiff) < 30 &&
+            chroma < 2 * pageChroma + NEUTRAL_CHROMA_THRESHOLD
+        );
     }
     function clampPoleSaturation(pole, lx) {
         if (pole.s === 0) {
@@ -3032,6 +3069,41 @@
         }
         return scale(alpha, 0.65, 0.85, 0, pole.l);
     }
+    const PAGE_SURFACE_LIFT = 1.25;
+    const DEEPEST_SURFACE_RATIO = 0.55;
+    function getDarkSurfaceLightness(l, a, pole) {
+        const maxBgL = getMaxBgLightness(pole);
+        const fromBlack = scale(
+            l,
+            0,
+            0.5,
+            getDarkBgAnchorLightness(pole, a),
+            maxBgL
+        );
+        if (!darkPageSurface) {
+            return fromBlack;
+        }
+        const isTranslucent = a < 0.85;
+        const lift = l - darkPageSurface.l;
+        if (lift < 0) {
+            return isTranslucent
+                ? fromBlack
+                : scale(
+                      l,
+                      0,
+                      darkPageSurface.l,
+                      pole.l * DEEPEST_SURFACE_RATIO,
+                      pole.l
+                  );
+        }
+        const range = maxBgL - pole.l;
+        const fromPage =
+            pole.l +
+            range * (1 - Math.exp((-lift * PAGE_SURFACE_LIFT) / range));
+        return isTranslucent
+            ? scale(Math.min(lift, 0.05), 0, 0.05, fromBlack, fromPage)
+            : fromPage;
+    }
     function modifySurfaceHSL({h, s, l, a = 1}, pole, poleFg) {
         const isDark = l < 0.5;
         const isBlue = h > 200 && h < 280;
@@ -3039,11 +3111,11 @@
         const isNeutral =
             s < 0.12 ||
             chroma < NEUTRAL_CHROMA_THRESHOLD ||
-            (l > 0.8 && isBlue);
+            (l > 0.8 && isBlue) ||
+            (isDark && isTintedLikePage(h, chroma));
         const maxBgL = getMaxBgLightness(pole);
         if (isDark) {
-            const minBgL = getDarkBgAnchorLightness(pole, a);
-            const lx = scale(l, 0, 0.5, minBgL, maxBgL);
+            const lx = getDarkSurfaceLightness(l, a, pole);
             if (isNeutral) {
                 return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
             }
@@ -3103,6 +3175,10 @@
             return {h, s, l: lx, a};
         }
         return modifySurfaceHSL(hsl, poleBg, poleFg);
+    }
+    function blendsWithPageSurface(rgb) {
+        const {l} = rgbToHSL(rgb);
+        return darkPageSurface ? l < darkPageSurface.l + 0.15 : l > 0.85;
     }
     function _modifyBackgroundColor(rgb, theme) {
         if (theme.mode === 0) {
@@ -3192,14 +3268,31 @@
     function modifyBorderHSL({h, s, l, a = 1}, poleFg, poleBg) {
         const chroma = getChroma(s, l);
         const isNeutral =
-            l < 0.2 || s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD;
+            l < 0.2 ||
+            s < 0.24 ||
+            chroma < NEUTRAL_CHROMA_THRESHOLD ||
+            (l < 0.5 && isTintedLikePage(h, chroma));
         const minBorderL = Math.min(0.4, poleBg.l + 0.07);
         const maxBorderL = Math.min(0.6, Math.max(0.45, poleBg.l + 0.32));
         if (isNeutral && l > 0.7 && a > 0 && a < 0.5) {
             const lx = scale(l, 0.5, 1, Math.max(0.55, maxBorderL), poleFg.l);
             return {h: poleFg.h, s: clampPoleSaturation(poleFg, lx), l: lx, a};
         }
-        const lx = scale(l, 0, 1, maxBorderL, minBorderL);
+        let lx;
+        if (darkPageSurface) {
+            lx =
+                l < 0.5
+                    ? getDarkSurfaceLightness(l, 1, poleBg)
+                    : scale(
+                          l,
+                          0.5,
+                          1,
+                          Math.min(getMaxBgLightness(poleBg), maxBorderL),
+                          maxBorderL
+                      );
+        } else {
+            lx = scale(l, 0, 1, maxBorderL, minBorderL);
+        }
         if (isNeutral) {
             return {h: poleBg.h, s: clampPoleSaturation(poleBg, lx), l: lx, a};
         }
@@ -4292,6 +4385,28 @@
         "unset",
         "auto"
     ]);
+    function hasMaskImage(rule) {
+        const maskImageValue = rule.style.maskImage ?? rule.style.mask;
+        return Boolean(
+            maskImageValue &&
+            !maskImageValue.startsWith("none") &&
+            !maskImageValue.startsWith("linear-gradient")
+        );
+    }
+    const CURRENT_COLOR_SURFACE_PROP = "--darkreader-inline-color-surface";
+    const CURRENT_COLOR_SURFACE_RULE = [
+        "&:where(:not(:empty)) {",
+        `background-color: var(${CURRENT_COLOR_SURFACE_PROP}, currentcolor);`,
+        "}"
+    ].join(" ");
+    function isCurrentColorSurface(rule) {
+        return (
+            rule.style.backgroundColor.toLowerCase() === "currentcolor" &&
+            !rule.style.getPropertyPriority("background-color") &&
+            !rule.style.color &&
+            !hasMaskImage(rule)
+        );
+    }
     function getColorModifier(prop, value, rule) {
         if (
             unparsableColors.has(value.toLowerCase()) &&
@@ -4310,12 +4425,7 @@
             return null;
         }
         if (prop.includes("background")) {
-            const maskImageValue = rule.style.maskImage ?? rule.style.mask;
-            if (
-                maskImageValue &&
-                !maskImageValue.startsWith("none") &&
-                !maskImageValue.startsWith("linear-gradient")
-            ) {
+            if (hasMaskImage(rule)) {
                 return (theme) => modifyForegroundColor(rgb, theme);
             }
             return (theme) => modifyBackgroundColor(rgb, theme);
@@ -5721,12 +5831,17 @@
         }
         return {isRaw: false, color: input};
     }
+    let didModifyRawColors = false;
+    function hasModifiedRawColors() {
+        return didModifyRawColors;
+    }
     function handleRawColorValue(input, theme, modifyFunction) {
         const {isRaw, color} = parseRawColorValue(input);
         const rgb = parseColorWithCache(color);
         if (rgb) {
             const outputColor = modifyFunction(rgb, theme, !isRaw);
             if (isRaw) {
+                didModifyRawColors = true;
                 const outputInRGB = parseColorWithCache(outputColor);
                 return outputInRGB
                     ? Number.isNaN(outputInRGB.a) || outputInRGB.a === 1
@@ -5817,7 +5932,7 @@
         themeCacheKeys.forEach((key) => {
             resultKey += `${key}:${theme[key]};`;
         });
-        return resultKey;
+        return `${resultKey}page:${getDarkPageSurfaceKey()}`;
     }
     const asyncQueue = createAsyncTasksQueue();
     function createStyleSheetModifier() {
@@ -5923,6 +6038,9 @@
                             declarations: modDecs,
                             parentRule
                         };
+                        if (isCurrentColorSurface(rule)) {
+                            modRule.nestedText = CURRENT_COLOR_SURFACE_RULE;
+                        }
                         modRules.push(modRule);
                     }
                     rulesModCache.set(key, modRule);
@@ -5941,7 +6059,7 @@
             }
             renderId++;
             function setRule(target, index, rule) {
-                const {selector, declarations} = rule;
+                const {selector, declarations, nestedText} = rule;
                 let selectorText = selector;
                 const emptyIsWhereSelector =
                     selector.startsWith(":is(") &&
@@ -5966,6 +6084,9 @@
                     if (value) {
                         ruleText += ` ${property}: ${value}${important ? " !important" : ""};`;
                     }
+                }
+                if (nestedText) {
+                    ruleText += ` ${nestedText}`;
                 }
                 ruleText += " }";
                 target.insertRule(ruleText, index);
@@ -5993,11 +6114,12 @@
             varTypeChangeCleaners.clear();
             modRules
                 .filter((r) => r)
-                .forEach(({selector, declarations, parentRule}) => {
+                .forEach(({selector, declarations, parentRule, nestedText}) => {
                     const group = getGroup(parentRule);
                     const readyStyleRule = {
                         selector,
                         declarations: [],
+                        nestedText,
                         isGroup: false
                     };
                     const readyDeclarations = readyStyleRule.declarations;
@@ -8085,6 +8207,26 @@
         inlineStyleParents.clear();
         parentTeardownCounts = new WeakMap();
     }
+    function updateCurrentColorSurface(element, theme) {
+        if (!element.style) {
+            return;
+        }
+        const color =
+            element.style.color && theme.mode === 1
+                ? parseColorWithCache(element.style.color)
+                : null;
+        if (color && blendsWithPageSurface(color)) {
+            const value = modifyBackgroundColor(color, theme);
+            if (
+                element.style.getPropertyValue(CURRENT_COLOR_SURFACE_PROP) !==
+                value
+            ) {
+                element.style.setProperty(CURRENT_COLOR_SURFACE_PROP, value);
+            }
+        } else if (element.style.getPropertyValue(CURRENT_COLOR_SURFACE_PROP)) {
+            element.style.removeProperty(CURRENT_COLOR_SURFACE_PROP);
+        }
+    }
     function overrideInlineStyle(
         element,
         theme,
@@ -8381,8 +8523,12 @@
                     : "color";
             overrideValue("stroke", "", "stroke", cssProp, value, value);
         }
+        updateCurrentColorSurface(element, theme);
         element.style &&
             iterateCSSDeclarations(element.style, (property, value) => {
+                if (property === CURRENT_COLOR_SURFACE_PROP) {
+                    return;
+                }
                 if (property === "background-image" && value.includes("url")) {
                     if (
                         element === document.documentElement ||
@@ -8507,6 +8653,265 @@
         if (meta && srcMetaThemeColor) {
             meta.content = srcMetaThemeColor;
         }
+    }
+
+    const MAX_DARK_LIGHTNESS = 0.35;
+    const MIN_DARK_SHARE = 0.6;
+    const MIN_PAGE_SHARE = 0.2;
+    const MIN_PREV_PAGE_SHARE = 0.1;
+    function isDark({r, g, b}) {
+        return getSRGBLightness(r, g, b) < MAX_DARK_LIGHTNESS;
+    }
+    function isSameColor(a, b) {
+        return (
+            a === b ||
+            Boolean(a && b && a.r === b.r && a.g === b.g && a.b === b.b)
+        );
+    }
+    function getOpaquePoints(points) {
+        return points
+            .map((layers) => layers.filter(({a = 1}) => a > 0.95))
+            .filter((layers) => layers.length > 0);
+    }
+    function findPageSurface(points, prev) {
+        const opaquePoints = getOpaquePoints(points);
+        const surfaces = [];
+        opaquePoints.forEach((layers) => {
+            const depth = layers.length - 1;
+            const color = layers[depth];
+            let surface = surfaces.find((s) => isSameColor(s.color, color));
+            if (!surface) {
+                surface = {color, depth, share: 0};
+                surfaces.push(surface);
+            }
+            surface.depth = Math.min(surface.depth, depth);
+            surface.share += 1 / opaquePoints.length;
+        });
+        if (surfaces.length === 0) {
+            return null;
+        }
+        const prevSurface =
+            prev && surfaces.find((s) => isSameColor(s.color, prev));
+        if (prevSurface && prevSurface.share >= MIN_PREV_PAGE_SHARE) {
+            return prevSurface.color;
+        }
+        surfaces.sort((a, b) => b.share - a.share);
+        return surfaces
+            .filter((s) => s.share >= MIN_PAGE_SHARE)
+            .reduce((a, b) => (b.depth < a.depth ? b : a), surfaces[0]).color;
+    }
+    function findDarkPageSurface(points, prev) {
+        const darkPoints = getOpaquePoints(points).filter((layers) =>
+            isDark(layers[layers.length - 1])
+        );
+        if (darkPoints.length < points.length * MIN_DARK_SHARE) {
+            return null;
+        }
+        return findPageSurface(darkPoints, prev);
+    }
+
+    const COLUMNS_COUNT = 5;
+    const ROWS_COUNT = 4;
+    function samplePage() {
+        const elements = [];
+        for (let row = 0; row < ROWS_COUNT; row++) {
+            for (let column = 0; column < COLUMNS_COUNT; column++) {
+                const x = ((column + 0.5) * innerWidth) / COLUMNS_COUNT;
+                const y = ((row + 0.5) * innerHeight) / ROWS_COUNT;
+                elements.push(document.elementFromPoint(x, y) ?? document.body);
+            }
+        }
+        return elements;
+    }
+    const DARK_CANVAS_COLOR = {r: 18, g: 18, b: 18, a: 1};
+    const LIGHT_CANVAS_COLOR = {r: 255, g: 255, b: 255, a: 1};
+    function getCanvasColor() {
+        if (window !== window.top) {
+            return null;
+        }
+        const isDarkScheme =
+            getComputedStyle(document.documentElement).colorScheme === "dark";
+        return isDarkScheme ? DARK_CANVAS_COLOR : LIGHT_CANVAS_COLOR;
+    }
+    function readBackgroundColor(element) {
+        const color = parseColorWithCache(
+            getComputedStyle(element).backgroundColor
+        );
+        return color && color.a !== 0 ? color : null;
+    }
+    function readBackgroundLayers(elements) {
+        const canvas = getCanvasColor();
+        const cache = new Map();
+        function getLayers(element) {
+            if (!element) {
+                return canvas ? [canvas] : [];
+            }
+            let layers = cache.get(element);
+            if (!layers) {
+                let color = readBackgroundColor(element);
+                if (!color && element === document.documentElement) {
+                    color = readBackgroundColor(document.body);
+                }
+                layers = getLayers(element.parentElement);
+                if (color) {
+                    layers = layers.concat(color);
+                }
+                cache.set(element, layers);
+            }
+            return layers;
+        }
+        return elements.map(getLayers);
+    }
+    let transitionsBlocker = null;
+    function getDarkReaderSheets() {
+        const styles = Array.from(
+            document.querySelectorAll("style.darkreader")
+        );
+        return styles
+            .map((style) => style.sheet)
+            .concat(
+                Array.from(document.adoptedStyleSheets ?? []).filter((sheet) =>
+                    sheet.cssRules[0]?.selectorText?.startsWith("#__darkreader")
+                )
+            )
+            .filter((sheet) => sheet && !sheet.disabled);
+    }
+    function isDarkReaderActive() {
+        return (
+            getComputedStyle(document.documentElement).getPropertyValue(
+                "--darkreader-neutral-background"
+            ) !== ""
+        );
+    }
+    function withoutDarkReader(callback) {
+        if (!transitionsBlocker?.isConnected) {
+            transitionsBlocker = document.createElement("style");
+            transitionsBlocker.classList.add("darkreader");
+            transitionsBlocker.classList.add("darkreader--transitions-blocker");
+            transitionsBlocker.textContent =
+                "*, ::before, ::after { transition: none !important; }";
+            (document.head ?? document.documentElement).append(
+                transitionsBlocker
+            );
+        }
+        const blockerSheet = transitionsBlocker.sheet;
+        const sheets = getDarkReaderSheets().filter(
+            (sheet) => sheet !== blockerSheet
+        );
+        blockerSheet && (blockerSheet.disabled = false);
+        sheets.forEach((sheet) => (sheet.disabled = true));
+        try {
+            return isDarkReaderActive() ? null : callback();
+        } finally {
+            sheets.forEach((sheet) => (sheet.disabled = false));
+            document.body.getBoundingClientRect();
+            blockerSheet && (blockerSheet.disabled = true);
+        }
+    }
+    const QUIET_PERIOD = getDuration({seconds: 0.3});
+    const MAX_CHECK_DELAY = getDuration({seconds: 2});
+    const LATE_CONTENT_DELAYS = [
+        getDuration({seconds: 1}),
+        getDuration({seconds: 4})
+    ];
+    let options = null;
+    let surface = null;
+    let modifiedSurface = null;
+    let checkTimeoutId = null;
+    let firstRequestTime = 0;
+    let lateContentTimeoutIds = [];
+    let rootObserver = null;
+    const checkedRootStates = new Map();
+    function isRootAttribute(name) {
+        return !name.startsWith("data-darkreader-");
+    }
+    function getRootState() {
+        return [document.documentElement, document.body]
+            .flatMap((element) => Array.from(element.attributes))
+            .filter(({name}) => isRootAttribute(name) && name !== "style")
+            .map(({name, value}) => `${name}=${value}`)
+            .join(";");
+    }
+    function check() {
+        checkTimeoutId = null;
+        if (
+            !options ||
+            !document.body ||
+            innerWidth === 0 ||
+            innerHeight === 0 ||
+            !options.canCheck()
+        ) {
+            return;
+        }
+        rootObserver?.observe(document.body, {attributes: true});
+        const elements = samplePage();
+        const modified = findPageSurface(
+            readBackgroundLayers(elements),
+            modifiedSurface
+        );
+        const rootState = getRootState();
+        const isRootChecked =
+            checkedRootStates.has(rootState) &&
+            isSameColor(checkedRootStates.get(rootState), surface);
+        if (isRootChecked && isSameColor(modified, modifiedSurface)) {
+            return;
+        }
+        const layers = withoutDarkReader(() => readBackgroundLayers(elements));
+        surface = layers && findDarkPageSurface(layers, surface);
+        checkedRootStates.set(rootState, surface);
+        options.onSurfaceFound(surface);
+        modifiedSurface = findPageSurface(readBackgroundLayers(elements), null);
+    }
+    function requestPageSurfaceCheck() {
+        if (!options) {
+            return;
+        }
+        const now = performance.now();
+        if (checkTimeoutId == null) {
+            firstRequestTime = now;
+        } else if (now - firstRequestTime < MAX_CHECK_DELAY) {
+            clearTimeout(checkTimeoutId);
+        } else {
+            return;
+        }
+        checkTimeoutId = setTimeout(check, modifiedSurface ? QUIET_PERIOD : 0);
+    }
+    function onPageLoad() {
+        requestPageSurfaceCheck();
+        lateContentTimeoutIds = LATE_CONTENT_DELAYS.map((delay) =>
+            setTimeout(requestPageSurfaceCheck, delay)
+        );
+    }
+    function watchPageSurface(watchOptions) {
+        stopWatchingPageSurface();
+        options = watchOptions;
+        surface = options.initialSurface;
+        rootObserver = new MutationObserver((mutations) => {
+            if (
+                mutations.some(({attributeName}) =>
+                    isRootAttribute(attributeName)
+                )
+            ) {
+                requestPageSurfaceCheck();
+            }
+        });
+        rootObserver.observe(document.documentElement, {attributes: true});
+        requestPageSurfaceCheck();
+        addReadyStateCompleteListener(onPageLoad);
+    }
+    function stopWatchingPageSurface() {
+        options = null;
+        surface = null;
+        modifiedSurface = null;
+        checkedRootStates.clear();
+        rootObserver?.disconnect();
+        rootObserver = null;
+        if (checkTimeoutId != null) {
+            clearTimeout(checkTimeoutId);
+            checkTimeoutId = null;
+        }
+        lateContentTimeoutIds.forEach((id) => clearTimeout(id));
+        lateContentTimeoutIds = [];
     }
 
     const mediaFilterSelectors = new Map();
@@ -10165,6 +10570,7 @@
             );
             if (loadingStyles.size === 0 && isDOMReady()) {
                 cleanFallbackStyle();
+                requestPageSurfaceCheck();
             }
         }
         function update() {
@@ -10175,6 +10581,7 @@
             variablesStore.addRulesForMatching(details.rules);
             variablesStore.matchVariablesAndDependents();
             manager.render(theme, ignoredImageAnalysisSelectors);
+            requestPageSurfaceCheck();
         }
         const manager = manageStyle(element, {
             update,
@@ -10194,6 +10601,7 @@
     function onDOMReady() {
         if (loadingStyles.size === 0) {
             cleanFallbackStyle();
+            requestPageSurfaceCheck();
             return;
         }
         logWarn(
@@ -10231,6 +10639,50 @@
             });
         }
     }
+    function updateModifiedColors() {
+        const palette = getColorPalette();
+        clearColorPalette();
+        palette.background.forEach((color) =>
+            modifyBackgroundColor(color, theme)
+        );
+        palette.text.forEach((color) => modifyForegroundColor(color, theme));
+        palette.border.forEach((color) => modifyBorderColor(color, theme));
+        palette.shadow.forEach((color) => modifyShadowColor(color, theme));
+        palette.gradient.forEach((color) => modifyGradientColor(color, theme));
+        if (hasModifiedRawColors()) {
+            updateRootVars();
+            styleManagers.forEach((manager) =>
+                manager.render(theme, ignoredImageAnalysisSelectors)
+            );
+            adoptedStyleManagers.forEach((manager) =>
+                manager.render(theme, ignoredImageAnalysisSelectors)
+            );
+        }
+    }
+    let pageSurface = null;
+    function restorePageSurface() {
+        const cached = readDarkPageSurface();
+        pageSurface = cached ? parseColorWithCache(cached) : null;
+        setDarkPageSurface(pageSurface ? rgbToHSL(pageSurface) : null);
+    }
+    function onPageSurfaceFound(surface) {
+        const surfaceText = surface && rgbToHexString(surface);
+        if (surfaceText === (pageSurface && rgbToHexString(pageSurface))) {
+            return;
+        }
+        pageSurface = surface;
+        if (window === window.top) {
+            writeDarkPageSurface(surfaceText);
+        }
+        setDarkPageSurface(surface ? rgbToHSL(surface) : null);
+        updateModifiedColors();
+        [document, ...shadowRootsWithOverrides].forEach((root) => {
+            root.querySelectorAll("[data-darkreader-inline-color]").forEach(
+                (element) => updateCurrentColorSurface(element, theme)
+            );
+        });
+        changeMetaThemeColorWhenAvailable(theme);
+    }
     function watchForUpdates() {
         const managedStyles = Array.from(styleManagers.keys());
         watchForStyleChanges(
@@ -10262,6 +10714,7 @@
                 stylesToRestore.forEach((style) =>
                     styleManagers.get(style).restore()
                 );
+                requestPageSurfaceCheck();
             },
             (shadowRoot) => {
                 createShadowStaticStyleOverrides(shadowRoot);
@@ -10301,6 +10754,13 @@
                 }
             }
         );
+        if (theme.mode === 1) {
+            watchPageSurface({
+                initialSurface: pageSurface,
+                canCheck: () => isDOMReady() && loadingStyles.size === 0,
+                onSurfaceFound: onPageSurfaceFound
+            });
+        }
         addDOMReadyListener(onDOMReady);
         setupDocumentPiPFontFix();
         startImageSoftening(
@@ -10315,6 +10775,7 @@
         stopStylePositionWatchers();
         stopWatchingForStyleChanges();
         stopWatchingForInlineStyles();
+        stopWatchingPageSurface();
         stopImageSoftening(false);
         removeDOMReadyListener(onDOMReady);
         cleanReadyStateCompleteListeners();
@@ -10534,23 +10995,7 @@
                 onlyColorsChanged = false;
             }
             if (onlyColorsChanged) {
-                const palette = getColorPalette();
-                clearColorPalette();
-                palette.background.forEach((color) =>
-                    modifyBackgroundColor(color, theme)
-                );
-                palette.text.forEach((color) =>
-                    modifyForegroundColor(color, theme)
-                );
-                palette.border.forEach((color) =>
-                    modifyBorderColor(color, theme)
-                );
-                palette.shadow.forEach((color) =>
-                    modifyShadowColor(color, theme)
-                );
-                palette.gradient.forEach((color) =>
-                    modifyGradientColor(color, theme)
-                );
+                updateModifiedColors();
                 const imgSoftenCSS = updateImageSoftenSVGAndCSS(theme);
                 const imgSoftenStyle = document.querySelector(
                     ".darkreader--image-filters"
@@ -10570,6 +11015,8 @@
                 return;
             }
             clearColorPalette();
+        } else {
+            restorePageSurface();
         }
         if (fixes) {
             ignoredImageAnalysisSelectors = Array.isArray(

@@ -6276,6 +6276,9 @@
         return theme[prop];
     }
     const colorModificationCache = new Map();
+    function getDarkPageSurfaceKey() {
+        return "";
+    }
     const rgbCacheKeys = ["r", "g", "b", "a"];
     const themeCacheKeys = [
         "mode",
@@ -6296,7 +6299,7 @@
         themeCacheKeys.forEach((key) => {
             resultId += `${theme[key]};`;
         });
-        resultId += `${poleA};${poleB}`;
+        resultId += `${poleA};${poleB};${getDarkPageSurfaceKey()}`;
         return resultId;
     }
     function modifyColorWithCache(
@@ -6345,6 +6348,11 @@
     const NEUTRAL_CHROMA_THRESHOLD = 0.06;
     function getChroma(s, l) {
         return (1 - Math.abs(2 * l - 1)) * s;
+    }
+    function isTintedLikePage(h, chroma) {
+        {
+            return false;
+        }
     }
     function clampPoleSaturation(pole, lx) {
         if (pole.s === 0) {
@@ -6402,6 +6410,19 @@
         }
         return scale(alpha, 0.65, 0.85, 0, pole.l);
     }
+    function getDarkSurfaceLightness(l, a, pole) {
+        const maxBgL = getMaxBgLightness(pole);
+        const fromBlack = scale(
+            l,
+            0,
+            0.5,
+            getDarkBgAnchorLightness(pole, a),
+            maxBgL
+        );
+        {
+            return fromBlack;
+        }
+    }
     function modifySurfaceHSL({h, s, l, a = 1}, pole, poleFg) {
         const isDark = l < 0.5;
         const isBlue = h > 200 && h < 280;
@@ -6409,11 +6430,11 @@
         const isNeutral =
             s < 0.12 ||
             chroma < NEUTRAL_CHROMA_THRESHOLD ||
-            (l > 0.8 && isBlue);
+            (l > 0.8 && isBlue) ||
+            (isDark && isTintedLikePage());
         const maxBgL = getMaxBgLightness(pole);
         if (isDark) {
-            const minBgL = getDarkBgAnchorLightness(pole, a);
-            const lx = scale(l, 0, 0.5, minBgL, maxBgL);
+            const lx = getDarkSurfaceLightness(l, a, pole);
             if (isNeutral) {
                 return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
             }
@@ -6541,14 +6562,20 @@
     function modifyBorderHSL({h, s, l, a = 1}, poleFg, poleBg) {
         const chroma = getChroma(s, l);
         const isNeutral =
-            l < 0.2 || s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD;
+            l < 0.2 ||
+            s < 0.24 ||
+            chroma < NEUTRAL_CHROMA_THRESHOLD ||
+            (l < 0.5 && isTintedLikePage());
         const minBorderL = Math.min(0.4, poleBg.l + 0.07);
         const maxBorderL = Math.min(0.6, Math.max(0.45, poleBg.l + 0.32));
         if (isNeutral && l > 0.7 && a > 0 && a < 0.5) {
             const lx = scale(l, 0.5, 1, Math.max(0.55, maxBorderL), poleFg.l);
             return {h: poleFg.h, s: clampPoleSaturation(poleFg, lx), l: lx, a};
         }
-        const lx = scale(l, 0, 1, maxBorderL, minBorderL);
+        let lx;
+        {
+            lx = scale(l, 0, 1, maxBorderL, minBorderL);
+        }
         if (isNeutral) {
             return {h: poleBg.h, s: clampPoleSaturation(poleBg, lx), l: lx, a};
         }
