@@ -2,13 +2,15 @@ import type {Theme, DynamicThemeFix} from '../../definitions';
 import {getCSSFilterValue} from '../../generators/css-filter';
 import {createTextStyle} from '../../generators/text-style';
 import {forEach, push, toArray} from '../../utils/array';
-import {clearColorCache, getSRGBLightness, parseColorWithCache} from '../../utils/color';
+import type {RGBA} from '../../utils/color';
+import {clearColorCache, getSRGBLightness, parseColorWithCache, rgbToHexString, rgbToHSL} from '../../utils/color';
 import {clamp} from '../../utils/math';
 import {isChromium, isEdge, isFirefox, isMobile, isLayerRuleSupported} from '../../utils/platform';
 import {throttle} from '../../utils/throttle';
 import {generateUID} from '../../utils/uid';
 import {parsedURLCache} from '../../utils/url';
 import {setDocumentVisibilityListener, documentIsVisible, removeDocumentVisibilityListener} from '../../utils/visibility';
+import {readDarkPageSurface, writeDarkPageSurface} from '../cache';
 import {removeNode, watchForNodePosition, iterateShadowHosts, isDOMReady, removeDOMReadyListener, cleanReadyStateCompleteListeners, addDOMReadyListener, setIsDOMReady} from '../utils/dom';
 import {logInfo, logWarn} from '../utils/log';
 
@@ -17,17 +19,18 @@ import {createAdoptedStyleSheetOverride, canHaveAdoptedStyleSheets} from './adop
 import {combineFixes, findRelevantFix} from './fixes';
 import {getShadowImageSoftenCSS, observeImagesInRoot, startImageSoftening, stopImageSoftening, updateImageSoftenSVGAndCSS} from './image-soften';
 import {getStyleInjectionMode, injectStyleAway, removeStyleContainer} from './injection';
-import {overrideInlineStyle, getInlineOverrideStyle, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
+import {overrideInlineStyle, updateCurrentColorSurface, getInlineOverrideStyle, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
 import {changeMetaThemeColorWhenAvailable, restoreMetaThemeColor} from './meta-theme-color';
-import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor, modifyGradientColor, modifyShadowColor} from './modify-colors';
+import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor, modifyGradientColor, modifyShadowColor, setDarkPageSurface} from './modify-colors';
 import {getModifiedUserAgentStyle, getModifiedFallbackStyle, cleanModificationCache, getSelectionColor, setFilterSelectorHandler} from './modify-css';
+import {requestPageSurfaceCheck, stopWatchingPageSurface, watchPageSurface} from './page-surface-watcher';
 import {clearColorPalette, getColorPalette, registerVariablesSheet, releaseVariablesSheet} from './palette';
 import {mediaFilterSelectors, cleanFilterSelectors, addFilterSelector} from './selectors';
 import type {FilterSelectorsCollection} from './selectors';
 import type {StyleElement, StyleManager} from './style-manager';
 import {manageStyle, getManageableStyles, cleanLoadingLinks, setIgnoredCSSURLs} from './style-manager';
 import {injectProxy} from './stylesheet-proxy';
-import {variablesStore} from './variables';
+import {hasModifiedRawColors, variablesStore} from './variables';
 import {watchForStyleChanges, stopWatchingForStyleChanges} from './watch';
 
 export {createFallbackFactory} from './modify-css';
@@ -494,6 +497,7 @@ function createManager(element: StyleElement) {
         logInfo(`To-do to be loaded`, loadingStyles);
         if (loadingStyles.size === 0 && isDOMReady()) {
             cleanFallbackStyle();
+            requestPageSurfaceCheck();
         }
     }
 
@@ -505,6 +509,7 @@ function createManager(element: StyleElement) {
         variablesStore.addRulesForMatching(details.rules);
         variablesStore.matchVariablesAndDependents();
         manager.render(theme!, ignoredImageAnalysisSelectors);
+        requestPageSurfaceCheck();
         if (__TEST__) {
             document.dispatchEvent(new CustomEvent('__darkreader__test__dynamicUpdateComplete'));
         }
@@ -527,6 +532,7 @@ function removeManager(element: StyleElement) {
 function onDOMReady() {
     if (loadingStyles.size === 0) {
         cleanFallbackStyle();
+        requestPageSurfaceCheck();
         return;
     }
     logWarn(`DOM is ready, but still have styles being loaded.`, loadingStyles);
@@ -571,6 +577,48 @@ function handleAdoptedStyleSheets(node: ShadowRoot | Document) {
     }
 }
 
+function updateModifiedColors() {
+    const palette = getColorPalette();
+    clearColorPalette();
+    palette.background.forEach((color) => modifyBackgroundColor(color, theme!));
+    palette.text.forEach((color) => modifyForegroundColor(color, theme!));
+    palette.border.forEach((color) => modifyBorderColor(color, theme!));
+    palette.shadow.forEach((color) => modifyShadowColor(color, theme!));
+    palette.gradient.forEach((color) => modifyGradientColor(color, theme!));
+
+    if (hasModifiedRawColors()) {
+        updateRootVars();
+        styleManagers.forEach((manager) => manager.render(theme!, ignoredImageAnalysisSelectors));
+        adoptedStyleManagers.forEach((manager) => manager.render(theme!, ignoredImageAnalysisSelectors));
+    }
+}
+
+let pageSurface: RGBA | null = null;
+
+function restorePageSurface() {
+    const cached = readDarkPageSurface();
+    pageSurface = cached ? parseColorWithCache(cached) : null;
+    setDarkPageSurface(pageSurface ? rgbToHSL(pageSurface) : null);
+}
+
+function onPageSurfaceFound(surface: RGBA | null) {
+    const surfaceText = surface && rgbToHexString(surface);
+    if (surfaceText === (pageSurface && rgbToHexString(pageSurface))) {
+        return;
+    }
+    logInfo('Dark page surface:', surfaceText);
+    pageSurface = surface;
+    if (window === window.top) {
+        writeDarkPageSurface(surfaceText);
+    }
+    setDarkPageSurface(surface ? rgbToHSL(surface) : null);
+    updateModifiedColors();
+    [document, ...shadowRootsWithOverrides].forEach((root) => {
+        root.querySelectorAll<HTMLElement>('[data-darkreader-inline-color]').forEach((element) => updateCurrentColorSurface(element, theme!));
+    });
+    changeMetaThemeColorWhenAvailable(theme!);
+}
+
 function watchForUpdates() {
     const managedStyles = Array.from(styleManagers.keys());
     watchForStyleChanges(managedStyles, ({created, updated, removed, moved}) => {
@@ -593,6 +641,7 @@ function watchForUpdates() {
         newManagers.forEach((manager) => manager.render(theme!, ignoredImageAnalysisSelectors));
         newManagers.forEach((manager) => manager.watch());
         stylesToRestore.forEach((style) => styleManagers.get(style)!.restore());
+        requestPageSurfaceCheck();
     }, (shadowRoot) => {
         createShadowStaticStyleOverrides(shadowRoot);
         handleAdoptedStyleSheets(shadowRoot);
@@ -615,6 +664,14 @@ function watchForUpdates() {
         }
     });
 
+    if (theme!.mode === 1) {
+        watchPageSurface({
+            initialSurface: pageSurface,
+            canCheck: () => isDOMReady() && loadingStyles.size === 0,
+            onSurfaceFound: onPageSurfaceFound,
+        });
+    }
+
     addDOMReadyListener(onDOMReady);
     setupDocumentPiPFontFix();
     startImageSoftening(theme!, ignoredImageAnalysisSelectors, fixes && Array.isArray(fixes.invert) ? fixes.invert : []);
@@ -626,6 +683,7 @@ function stopWatchingForUpdates() {
     stopStylePositionWatchers();
     stopWatchingForStyleChanges();
     stopWatchingForInlineStyles();
+    stopWatchingPageSurface();
     stopImageSoftening(false);
     removeDOMReadyListener(onDOMReady);
     cleanReadyStateCompleteListeners();
@@ -852,13 +910,7 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         }
 
         if (onlyColorsChanged) {
-            const palette = getColorPalette();
-            clearColorPalette();
-            palette.background.forEach((color) => modifyBackgroundColor(color, theme!));
-            palette.text.forEach((color) => modifyForegroundColor(color, theme!));
-            palette.border.forEach((color) => modifyBorderColor(color, theme!));
-            palette.shadow.forEach((color) => modifyShadowColor(color, theme!));
-            palette.gradient.forEach((color) => modifyGradientColor(color, theme!));
+            updateModifiedColors();
             const imgSoftenCSS = updateImageSoftenSVGAndCSS(theme!);
             const imgSoftenStyle = document.querySelector<HTMLStyleElement>('.darkreader--image-filters');
             if (imgSoftenStyle) {
@@ -875,6 +927,8 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         }
 
         clearColorPalette();
+    } else {
+        restorePageSurface();
     }
 
     if (fixes) {

@@ -3,9 +3,9 @@ import {isChromium} from '../../utils/platform';
 import {createAsyncTasksQueue} from '../../utils/throttle';
 
 import {iterateCSSRules, iterateCSSDeclarations, isMediaRule, isLayerRule, isContainerRule, isStyleRule} from './css-rules';
-import {themeCacheKeys} from './modify-colors';
+import {getDarkPageSurfaceKey, themeCacheKeys} from './modify-colors';
 import type {ModifiableCSSDeclaration, ModifiableCSSRule} from './modify-css';
-import {getModifiableCSSDeclaration} from './modify-css';
+import {CURRENT_COLOR_SURFACE_RULE, getModifiableCSSDeclaration, isCurrentColorSurface} from './modify-css';
 import {variablesStore} from './variables';
 import type {CSSVariableModifier} from './variables';
 
@@ -14,7 +14,7 @@ function getThemeKey(theme: Theme) {
     themeCacheKeys.forEach((key) => {
         resultKey += `${key}:${theme[key]};`;
     });
-    return resultKey;
+    return `${resultKey}page:${getDarkPageSurfaceKey()}`;
 }
 
 const asyncQueue = createAsyncTasksQueue();
@@ -138,6 +138,9 @@ export function createStyleSheetModifier(): StyleSheetModifier {
             if (modDecs.length > 0) {
                 const parentRule = rule.parentRule!;
                 modRule = {selector: rule.selectorText, declarations: modDecs, parentRule};
+                if (isCurrentColorSurface(rule)) {
+                    modRule.nestedText = CURRENT_COLOR_SURFACE_RULE;
+                }
                 modRules.push(modRule);
             }
             rulesModCache.set(key, modRule!);
@@ -166,6 +169,7 @@ export function createStyleSheetModifier(): StyleSheetModifier {
         interface ReadyStyleRule {
             isGroup: false;
             selector: string;
+            nestedText?: string;
             declarations: ReadyDeclaration[];
         }
 
@@ -179,7 +183,7 @@ export function createStyleSheetModifier(): StyleSheetModifier {
         }
 
         function setRule(target: CSSBuilder, index: number, rule: ReadyStyleRule) {
-            const {selector, declarations} = rule;
+            const {selector, declarations, nestedText} = rule;
 
             let selectorText = selector;
             // Empty :is() and :where() selectors or
@@ -206,6 +210,9 @@ export function createStyleSheetModifier(): StyleSheetModifier {
                 if (value) {
                     ruleText += ` ${property}: ${value}${important ? ' !important' : ''};`;
                 }
+            }
+            if (nestedText) {
+                ruleText += ` ${nestedText}`;
             }
             ruleText += ' }';
 
@@ -247,9 +254,9 @@ export function createStyleSheetModifier(): StyleSheetModifier {
         varTypeChangeCleaners.forEach((clear) => clear());
         varTypeChangeCleaners.clear();
 
-        modRules.filter((r) => r).forEach(({selector, declarations, parentRule}) => {
+        modRules.filter((r) => r).forEach(({selector, declarations, parentRule, nestedText}) => {
             const group = getGroup(parentRule);
-            const readyStyleRule: ReadyStyleRule = {selector, declarations: [], isGroup: false};
+            const readyStyleRule: ReadyStyleRule = {selector, declarations: [], nestedText, isGroup: false};
             const readyDeclarations = readyStyleRule.declarations;
             group.rules.push(readyStyleRule);
 

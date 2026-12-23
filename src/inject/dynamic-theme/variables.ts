@@ -857,6 +857,16 @@ function parseRawColorValue(input: string) {
     return {isRaw: false, color: input};
 }
 
+let didModifyRawColors = false;
+
+/**
+ * Tells if there are colors like "30, 34, 45", that were
+ * written as is and don't depend on the color palette.
+ */
+export function hasModifiedRawColors(): boolean {
+    return didModifyRawColors;
+}
+
 function handleRawColorValue(
     input: string,
     theme: Theme,
@@ -870,6 +880,7 @@ function handleRawColorValue(
 
         // If it's raw, we need to convert it back to the "raw" format.
         if (isRaw) {
+            didModifyRawColors = true;
             // This should technically never fail(returning an empty string),
             // but just to be safe, we will return outputColor.
             const outputInRGB = parseColorWithCache(outputColor);

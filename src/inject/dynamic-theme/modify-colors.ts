@@ -30,6 +30,18 @@ export function clearColorModificationCache(): void {
     colorModificationCache.clear();
 }
 
+// The page's own background, when the site is dark already.
+// Its other surfaces keep their distance from that color.
+let darkPageSurface: HSLA | null = null;
+
+export function setDarkPageSurface(surface: HSLA | null): void {
+    darkPageSurface = surface;
+}
+
+export function getDarkPageSurfaceKey(): string {
+    return darkPageSurface ? `${darkPageSurface.h},${darkPageSurface.s},${darkPageSurface.l}` : '';
+}
+
 const rgbCacheKeys: Array<keyof RGBA> = ['r', 'g', 'b', 'a'];
 
 export const themeCacheKeys: Array<keyof Theme> = [
@@ -53,7 +65,7 @@ function getCacheId(rgb: RGBA, theme: Theme, poleA?: string, poleB?: string): st
     themeCacheKeys.forEach((key) => {
         resultId += `${theme[key]};`;
     });
-    resultId += `${poleA};${poleB}`;
+    resultId += `${poleA};${poleB};${getDarkPageSurfaceKey()}`;
     return resultId;
 }
 
@@ -114,6 +126,19 @@ function getChroma(s: number, l: number): number {
     return (1 - Math.abs(2 * l - 1)) * s;
 }
 
+function isTintedLikePage(h: number, chroma: number): boolean {
+    if (!darkPageSurface) {
+        return false;
+    }
+    const hueDiff = Math.abs(h - darkPageSurface.h);
+    const pageChroma = getChroma(darkPageSurface.s, darkPageSurface.l);
+    return (
+        pageChroma > 0.02 &&
+        Math.min(hueDiff, 360 - hueDiff) < 30 &&
+        chroma < 2 * pageChroma + NEUTRAL_CHROMA_THRESHOLD
+    );
+}
+
 function clampPoleSaturation(pole: HSLA, lx: number): number {
     if (pole.s === 0) {
         return 0;
@@ -169,15 +194,37 @@ function getDarkBgAnchorLightness(pole: HSLA, alpha = 1): number {
     return scale(alpha, 0.65, 0.85, 0, pole.l);
 }
 
+const PAGE_SURFACE_LIFT = 1.25;
+const DEEPEST_SURFACE_RATIO = 0.55;
+
+function getDarkSurfaceLightness(l: number, a: number, pole: HSLA): number {
+    const maxBgL = getMaxBgLightness(pole);
+    const fromBlack = scale(l, 0, 0.5, getDarkBgAnchorLightness(pole, a), maxBgL);
+    if (!darkPageSurface) {
+        return fromBlack;
+    }
+
+    const isTranslucent = a < 0.85;
+    const lift = l - darkPageSurface.l;
+    if (lift < 0) {
+        return isTranslucent ? fromBlack : scale(l, 0, darkPageSurface.l, pole.l * DEEPEST_SURFACE_RATIO, pole.l);
+    }
+
+    // Colors close to the page stay as distinct as they were,
+    // brighter ones level off before text becomes hard to read.
+    const range = maxBgL - pole.l;
+    const fromPage = pole.l + range * (1 - Math.exp(-lift * PAGE_SURFACE_LIFT / range));
+    return isTranslucent ? scale(Math.min(lift, 0.05), 0, 0.05, fromBlack, fromPage) : fromPage;
+}
+
 function modifySurfaceHSL({h, s, l, a = 1}: HSLA, pole: HSLA, poleFg?: HSLA): HSLA {
     const isDark = l < 0.5;
     const isBlue = h > 200 && h < 280;
     const chroma = getChroma(s, l);
-    const isNeutral = s < 0.12 || chroma < NEUTRAL_CHROMA_THRESHOLD || (l > 0.8 && isBlue);
+    const isNeutral = s < 0.12 || chroma < NEUTRAL_CHROMA_THRESHOLD || (l > 0.8 && isBlue) || (isDark && isTintedLikePage(h, chroma));
     const maxBgL = getMaxBgLightness(pole);
     if (isDark) {
-        const minBgL = getDarkBgAnchorLightness(pole, a);
-        const lx = scale(l, 0, 0.5, minBgL, maxBgL);
+        const lx = getDarkSurfaceLightness(l, a, pole);
         if (isNeutral) {
             return {h: pole.h, s: clampPoleSaturation(pole, lx), l: lx, a};
         }
@@ -238,6 +285,15 @@ function modifyShadowHSL(hsl: HSLA, poleBg: HSLA, poleFg: HSLA): HSLA {
         return {h, s, l: lx, a};
     }
     return modifySurfaceHSL(hsl, poleBg, poleFg);
+}
+
+/**
+ * Tells if a color is so close to the page background,
+ * that it could not have been meant for text.
+ */
+export function blendsWithPageSurface(rgb: RGBA): boolean {
+    const {l} = rgbToHSL(rgb);
+    return darkPageSurface ? l < darkPageSurface.l + 0.15 : l > 0.85;
 }
 
 function _modifyBackgroundColor(rgb: RGBA, theme: Theme) {
@@ -331,7 +387,7 @@ export function modifyForegroundColor(rgb: RGBA, theme: Theme, shouldRegisterCol
 
 function modifyBorderHSL({h, s, l, a = 1}: HSLA, poleFg: HSLA, poleBg: HSLA): HSLA {
     const chroma = getChroma(s, l);
-    const isNeutral = l < 0.2 || s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD;
+    const isNeutral = l < 0.2 || s < 0.24 || chroma < NEUTRAL_CHROMA_THRESHOLD || (l < 0.5 && isTintedLikePage(h, chroma));
     const minBorderL = Math.min(0.4, poleBg.l + 0.07);
     const maxBorderL = Math.min(0.6, Math.max(0.45, poleBg.l + 0.32));
 
@@ -340,7 +396,14 @@ function modifyBorderHSL({h, s, l, a = 1}: HSLA, poleFg: HSLA, poleBg: HSLA): HS
         return {h: poleFg.h, s: clampPoleSaturation(poleFg, lx), l: lx, a};
     }
 
-    const lx = scale(l, 0, 1, maxBorderL, minBorderL);
+    let lx: number;
+    if (darkPageSurface) {
+        lx = l < 0.5 ?
+            getDarkSurfaceLightness(l, 1, poleBg) :
+            scale(l, 0.5, 1, Math.min(getMaxBgLightness(poleBg), maxBorderL), maxBorderL);
+    } else {
+        lx = scale(l, 0, 1, maxBorderL, minBorderL);
+    }
 
     if (isNeutral) {
         return {h: poleBg.h, s: clampPoleSaturation(poleBg, lx), l: lx, a};

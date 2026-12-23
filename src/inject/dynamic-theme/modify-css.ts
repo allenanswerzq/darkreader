@@ -41,6 +41,7 @@ export interface ModifiableCSSRule {
     selector: string;
     parentRule: CSSRule;
     declarations: ModifiableCSSDeclaration[];
+    nestedText?: string;
 }
 
 function getPriority(ruleStyle: CSSStyleDeclaration, property: string) {
@@ -312,6 +313,38 @@ const unparsableColors = new Set([
     'auto',
 ]);
 
+function hasMaskImage(rule: CSSStyleRule): boolean {
+    const maskImageValue = rule.style.maskImage ?? rule.style.mask;
+    return Boolean(
+        maskImageValue &&
+        !maskImageValue.startsWith('none') &&
+        !maskImageValue.startsWith('linear-gradient')
+    );
+}
+
+/**
+ * Holds the background variant of an inline text color,
+ * when the color is the same as of the page background.
+ */
+export const CURRENT_COLOR_SURFACE_PROP = '--darkreader-inline-color-surface';
+
+// Empty elements that are filled with the text color are usually icons and lines,
+// but elements with content use it as a background for a text of some other color.
+export const CURRENT_COLOR_SURFACE_RULE = [
+    '&:where(:not(:empty)) {',
+    `background-color: var(${CURRENT_COLOR_SURFACE_PROP}, currentcolor);`,
+    '}',
+].join(' ');
+
+export function isCurrentColorSurface(rule: CSSStyleRule): boolean {
+    return (
+        rule.style.backgroundColor.toLowerCase() === 'currentcolor' &&
+        !rule.style.getPropertyPriority('background-color') &&
+        !rule.style.color &&
+        !hasMaskImage(rule)
+    );
+}
+
 function getColorModifier(prop: string, value: string, rule: CSSStyleRule): string | CSSValueModifier | null {
     if (
         unparsableColors.has(value.toLowerCase()) &&
@@ -331,12 +364,7 @@ function getColorModifier(prop: string, value: string, rule: CSSStyleRule): stri
     }
 
     if (prop.includes('background')) {
-        const maskImageValue = rule.style.maskImage ?? rule.style.mask;
-        if (
-            maskImageValue &&
-            !maskImageValue.startsWith('none') &&
-            !maskImageValue.startsWith('linear-gradient')
-        ) {
+        if (hasMaskImage(rule)) {
             return (theme) => modifyForegroundColor(rgb, theme);
         }
         return (theme) => modifyBackgroundColor(rgb, theme);

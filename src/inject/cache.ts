@@ -1,6 +1,7 @@
 import type {ImageDetails} from './dynamic-theme/image';
 
 const STORAGE_KEY_WAS_ENABLED_FOR_HOST = '__darkreader__wasEnabledForHost';
+const STORAGE_KEY_DARK_PAGE_SURFACE = '__darkreader__darkPageSurface';
 const STORAGE_KEY_IMAGE_DETAILS_LIST = '__darkreader__imageDetails_v2_list';
 const STORAGE_KEY_IMAGE_DETAILS_PREFIX = '__darkreader__imageDetails_v2_';
 const STORAGE_KEY_CSS_FETCH_PREFIX = '__darkreader__cssFetch_';
@@ -22,6 +23,25 @@ export function wasEnabledForHost(): boolean | null {
 export function writeEnabledForHost(value: boolean): void {
     try {
         sessionStorage.setItem(STORAGE_KEY_WAS_ENABLED_FOR_HOST, value ? 'true' : 'false');
+    } catch (err) {
+    }
+}
+
+export function readDarkPageSurface(): string | null {
+    try {
+        return sessionStorage.getItem(STORAGE_KEY_DARK_PAGE_SURFACE);
+    } catch (err) {
+    }
+    return null;
+}
+
+export function writeDarkPageSurface(color: string | null): void {
+    try {
+        if (color) {
+            sessionStorage.setItem(STORAGE_KEY_DARK_PAGE_SURFACE, color);
+        } else {
+            sessionStorage.removeItem(STORAGE_KEY_DARK_PAGE_SURFACE);
+        }
     } catch (err) {
     }
 }

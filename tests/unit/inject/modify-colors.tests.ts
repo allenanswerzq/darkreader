@@ -1,12 +1,14 @@
 import {DEFAULT_THEME} from '../../../src/defaults';
 import type {Theme} from '../../../src/definitions';
 import {
+    blendsWithPageSurface,
     clearColorModificationCache,
     modifyBackgroundColor,
     modifyBorderColor,
     modifyForegroundColor,
     modifyGradientColor,
     modifyShadowColor,
+    setDarkPageSurface,
 } from '../../../src/inject/dynamic-theme/modify-colors';
 import {parse, rgbToHSL} from '../../../src/utils/color';
 
@@ -115,6 +117,74 @@ describe('Theme-faithful color modification', () => {
         expect(hueDistance(toHSL(modifyBackgroundColor(parse('#12261e')!, CUMULUS, false)).h, 156)).toBeLessThan(20);
         expect(hueDistance(toHSL(modifyBackgroundColor(parse('#1f883d')!, CUMULUS, false)).h, 137)).toBeLessThan(15);
         expect(hueDistance(toHSL(modifyBackgroundColor(parse('#f4212e')!, CUMULUS, false)).h, 356)).toBeLessThan(15);
+    });
+
+    describe('Sites that are dark already', () => {
+        const setPage = (hex: string) => setDarkPageSurface(toHSL(hex));
+        const themes = [CUMULUS, CATPPUCCIN, NORD, ETHEREAL, HACKERMAN, BREAKING_BAD];
+
+        afterEach(() => setDarkPageSurface(null));
+
+        test('maps the page background to the theme background', () => {
+            for (const theme of themes) {
+                const poleL = toHSL(theme.darkSchemeBackgroundColor).l;
+                for (const page of ['#000000', '#0f0f0f', '#1e222d', '#0f172a', '#36393f']) {
+                    setPage(page);
+                    expect(Math.abs(toHSL(modifyBackgroundColor(parse(page)!, theme, false)).l - poleL)).toBeLessThan(0.01);
+                }
+            }
+        });
+
+        test('keeps surfaces of the page distinct and in the same order', () => {
+            for (const theme of themes) {
+                // Tailwind slate, financialjuice.com, neutral grays
+                for (const [page, ...surfaces] of [['#0f172a', '#1e293b', '#334155'], ['#1e222d', '#242d38'], ['#0f0f0f', '#1f1f1f', '#2e2e2e', '#575757']]) {
+                    setPage(page);
+                    let prevL = toHSL(modifyBackgroundColor(parse(page)!, theme, false)).l;
+                    for (const surface of surfaces) {
+                        const {l} = toHSL(modifyBackgroundColor(parse(surface)!, theme, false));
+                        expect(l).toBeGreaterThan(prevL + 0.015);
+                        prevL = l;
+                    }
+                }
+                setPage('#1e222d');
+                const {l} = toHSL(modifyBackgroundColor(parse('#0b0d12')!, theme, false));
+                expect(l).toBeLessThan(toHSL(theme.darkSchemeBackgroundColor).l);
+            }
+        });
+
+        test('replaces the tint of the page but keeps accent colors', () => {
+            setPage('#0f172a');
+            for (const theme of [CUMULUS, BREAKING_BAD]) {
+                const poleHue = toHSL(theme.darkSchemeBackgroundColor).h;
+                for (const surface of ['#0f172a', '#1e293b', '#334155']) {
+                    expect(hueDistance(toHSL(modifyBackgroundColor(parse(surface)!, theme, false)).h, poleHue)).toBeLessThan(8);
+                }
+            }
+            for (const accent of ['#1e3a8a', '#7f1d1d', '#14532d']) {
+                const modified = toHSL(modifyBackgroundColor(parse(accent)!, BREAKING_BAD, false));
+                expect(hueDistance(modified.h, toHSL(accent).h)).toBeLessThan(8);
+            }
+        });
+
+        test('keeps text readable on every surface and overlays dark', () => {
+            for (const theme of themes) {
+                setPage('#0f0f0f');
+                const text = toHSL(modifyForegroundColor(parse('#dbdbdb')!, theme, false)).l;
+                for (const surface of ['#0f0f0f', '#2e2e2e', '#4a4a4a', '#7a7a7a', '#ffffff']) {
+                    expect(text - toHSL(modifyBackgroundColor(parse(surface)!, theme, false)).l).toBeGreaterThan(0.2);
+                }
+                expect(toHSL(modifyBackgroundColor(parse('rgba(0, 0, 0, 0.5)')!, theme, false)).l).toBeLessThan(0.01);
+            }
+        });
+
+        test('tells surface colors from text colors', () => {
+            expect(blendsWithPageSurface(parse('rgba(255, 255, 255, 0.5)')!)).toBe(true);
+            expect(blendsWithPageSurface(parse('rgba(0, 0, 0, 0.5)')!)).toBe(false);
+            setPage('#0f0f0f');
+            expect(blendsWithPageSurface(parse('rgba(255, 255, 255, 0.5)')!)).toBe(false);
+            expect(blendsWithPageSurface(parse('rgba(0, 0, 0, 0.5)')!)).toBe(true);
+        });
     });
 
     test('clamps neutral chroma so tinted theme poles never oversaturate muted text, surfaces, or borders', () => {

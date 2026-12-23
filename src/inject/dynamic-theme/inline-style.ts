@@ -1,6 +1,7 @@
 import {setInlineStyleValue} from '@plus/dynamic/inject';
 import type {Theme} from '../../definitions';
 import {forEach, push} from '../../utils/array';
+import {parseColorWithCache} from '../../utils/color';
 import {isShadowDomSupported} from '../../utils/platform';
 import {throttle} from '../../utils/throttle';
 import {getDuration} from '../../utils/time';
@@ -10,7 +11,8 @@ import {logWarn} from '../utils/log';
 
 import {iterateCSSDeclarations} from './css-rules';
 import {getImageDetails} from './image';
-import {getModifiableCSSDeclaration} from './modify-css';
+import {blendsWithPageSurface, modifyBackgroundColor} from './modify-colors';
+import {CURRENT_COLOR_SURFACE_PROP, getModifiableCSSDeclaration} from './modify-css';
 import type {CSSVariableModifier, ModifiedVarDeclaration} from './variables';
 import {variablesStore} from './variables';
 
@@ -408,6 +410,21 @@ function resetInlineStyleLoopDetection() {
     parentTeardownCounts = new WeakMap();
 }
 
+export function updateCurrentColorSurface(element: HTMLElement, theme: Theme): void {
+    if (!element.style) {
+        return;
+    }
+    const color = element.style.color && theme.mode === 1 ? parseColorWithCache(element.style.color) : null;
+    if (color && blendsWithPageSurface(color)) {
+        const value = modifyBackgroundColor(color, theme);
+        if (element.style.getPropertyValue(CURRENT_COLOR_SURFACE_PROP) !== value) {
+            element.style.setProperty(CURRENT_COLOR_SURFACE_PROP, value);
+        }
+    } else if (element.style.getPropertyValue(CURRENT_COLOR_SURFACE_PROP)) {
+        element.style.removeProperty(CURRENT_COLOR_SURFACE_PROP);
+    }
+}
+
 export function overrideInlineStyle(element: HTMLElement, theme: Theme, ignoreInlineSelectors: string[], ignoreImageSelectors: string[]): void {
     if (parentHadTeardown(element)) {
         return;
@@ -645,7 +662,12 @@ export function overrideInlineStyle(element: HTMLElement, theme: Theme, ignoreIn
         overrideValue('stroke', '', 'stroke', cssProp, value, value);
     }
 
+    updateCurrentColorSurface(element, theme);
+
     element.style && iterateCSSDeclarations(element.style, (property, value) => {
+        if (property === CURRENT_COLOR_SURFACE_PROP) {
+            return;
+        }
         // Temporarily ignore background images due to the possible performance
         // issues and complexity of handling async requests.
         if (property === 'background-image' && value.includes('url')) {
