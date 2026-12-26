@@ -196,6 +196,9 @@ function getDarkBgAnchorLightness(pole: HSLA, alpha = 1): number {
 
 const PAGE_SURFACE_LIFT = 1.25;
 const DEEPEST_SURFACE_RATIO = 0.55;
+// Translucent colors that are darker than the page by this much
+// are meant to dim it, like the backdrops of dialogs.
+const SCRIM_DEPTH = 0.02;
 
 function getDarkSurfaceLightness(l: number, a: number, pole: HSLA): number {
     const maxBgL = getMaxBgLightness(pole);
@@ -204,17 +207,18 @@ function getDarkSurfaceLightness(l: number, a: number, pole: HSLA): number {
         return fromBlack;
     }
 
-    const isTranslucent = a < 0.85;
     const lift = l - darkPageSurface.l;
     if (lift < 0) {
-        return isTranslucent ? fromBlack : scale(l, 0, darkPageSurface.l, pole.l * DEEPEST_SURFACE_RATIO, pole.l);
+        const belowPage = scale(l, 0, darkPageSurface.l, pole.l * DEEPEST_SURFACE_RATIO, pole.l);
+        const isTranslucent = a < 0.85;
+        return isTranslucent ? scale(Math.max(lift, -SCRIM_DEPTH), -SCRIM_DEPTH, 0, fromBlack, belowPage) : belowPage;
     }
 
     // Colors close to the page stay as distinct as they were,
     // brighter ones level off before text becomes hard to read.
+    // A see-through page color, as sticky headers have, stays the page color.
     const range = maxBgL - pole.l;
-    const fromPage = pole.l + range * (1 - Math.exp(-lift * PAGE_SURFACE_LIFT / range));
-    return isTranslucent ? scale(Math.min(lift, 0.05), 0, 0.05, fromBlack, fromPage) : fromPage;
+    return pole.l + range * (1 - Math.exp(-lift * PAGE_SURFACE_LIFT / range));
 }
 
 function modifySurfaceHSL({h, s, l, a = 1}: HSLA, pole: HSLA, poleFg?: HSLA): HSLA {

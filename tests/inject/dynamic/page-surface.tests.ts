@@ -61,6 +61,20 @@ describe('SITES THAT ARE DARK ALREADY', () => {
         expect(cardLift).toBeLessThan(0.06);
     });
 
+    it('should keep a see-through sticky header in the color of the page', async () => {
+        container.innerHTML = multiline(
+            '<style>',
+            '    .page { background: #000; position: fixed; inset: 0; }',
+            '    .header { background-color: rgba(0, 0, 0, 0.65); }',
+            '</style>',
+            '<div class="page"><div class="header">For you</div></div>',
+        );
+        createOrUpdateDynamicTheme(theme, null, false);
+        await timeout(1000);
+        expect(getBackground('.page')).toBe(THEME_BACKGROUND);
+        expect(getBackground('.header')).toBe('rgba(25, 62, 88, 0.65)');
+    });
+
     it('should follow the site when it switches its mode', async () => {
         createPage();
         createOrUpdateDynamicTheme(theme, null, false);

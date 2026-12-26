@@ -178,6 +178,25 @@ describe('Theme-faithful color modification', () => {
             }
         });
 
+        test('keeps a see-through page color as the page color, but not a scrim', () => {
+            for (const theme of themes) {
+                const pole = toHSL(theme.darkSchemeBackgroundColor);
+                // The sticky header of x.com, then the same on tinted and gray pages
+                for (const [page, header] of [['#000000', 'rgba(0, 0, 0, 0.65)'], ['#0d1117', 'rgba(13, 17, 23, 0.5)'], ['#1e222d', 'rgba(30, 34, 45, 0.8)']]) {
+                    setPage(page);
+                    const modified = toHSL(modifyBackgroundColor(parse(header)!, theme, false));
+                    expect(Math.abs(modified.l - pole.l)).toBeLessThan(0.01);
+                    expect(modified.a).toBeCloseTo(parse(header)!.a!, 2);
+                }
+                for (const page of ['#0d1117', '#1e222d', '#121212']) {
+                    setPage(page);
+                    expect(toHSL(modifyBackgroundColor(parse('rgba(0, 0, 0, 0.65)')!, theme, false)).l).toBeLessThan(0.01);
+                }
+                setPage('#000000');
+                expect(toHSL(modifyShadowColor(parse('rgba(0, 0, 0, 0.5)')!, theme, false)).l).toBeLessThan(0.01);
+            }
+        });
+
         test('tells surface colors from text colors', () => {
             expect(blendsWithPageSurface(parse('rgba(255, 255, 255, 0.5)')!)).toBe(true);
             expect(blendsWithPageSurface(parse('rgba(0, 0, 0, 0.5)')!)).toBe(false);
