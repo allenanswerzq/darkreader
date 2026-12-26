@@ -3083,26 +3083,24 @@
         if (!darkPageSurface) {
             return fromBlack;
         }
-        const isTranslucent = a < 0.85;
         const lift = l - darkPageSurface.l;
         if (lift < 0) {
+            const belowPage = scale(
+                l,
+                0,
+                darkPageSurface.l,
+                pole.l * DEEPEST_SURFACE_RATIO,
+                pole.l
+            );
+            const isTranslucent = a < 0.85;
             return isTranslucent
-                ? fromBlack
-                : scale(
-                      l,
-                      0,
-                      darkPageSurface.l,
-                      pole.l * DEEPEST_SURFACE_RATIO,
-                      pole.l
-                  );
+                ? scale(Math.max(lift, -0.02), -0.02, 0, fromBlack, belowPage)
+                : belowPage;
         }
         const range = maxBgL - pole.l;
-        const fromPage =
-            pole.l +
-            range * (1 - Math.exp((-lift * PAGE_SURFACE_LIFT) / range));
-        return isTranslucent
-            ? scale(Math.min(lift, 0.05), 0, 0.05, fromBlack, fromPage)
-            : fromPage;
+        return (
+            pole.l + range * (1 - Math.exp((-lift * PAGE_SURFACE_LIFT) / range))
+        );
     }
     function modifySurfaceHSL({h, s, l, a = 1}, pole, poleFg) {
         const isDark = l < 0.5;
