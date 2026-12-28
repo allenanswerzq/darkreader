@@ -1,7 +1,10 @@
 import type {Theme} from '../../definitions';
+import {getAbsoluteURL} from '../../utils/url';
 import {removeNode} from '../utils/dom';
 import {logWarn} from '../utils/log';
 
+import {registerChartCanvas, startChartSoftening, stopChartSoftening} from './chart-soften';
+import {getCSSURLValue} from './css-rules';
 import {
     buildDocumentMatrixValues,
     buildWhitePhotoTableValues,
@@ -27,6 +30,8 @@ const MAX_CONCURRENT_FETCHES = 4;
 const SCROLL_SETTLE_MS = 100;
 const MAX_SCROLL_DEFER_MS = 500;
 const FLUSH_TIME_BUDGET_MS = 3;
+const MAX_SHOWN_IMAGE_SIBLINGS = 4;
+const MIN_SHOWN_DOCUMENT_DIM = 100;
 
 let activeTheme: Theme | null = null;
 let lastFilterSignature = '';
@@ -37,7 +42,7 @@ let invertedSelectors: string[] = [];
 
 const classificationCache = new Map<string, ImgKind>();
 const inFlightClassifications = new Map<string, Promise<ImgKind>>();
-const analyzedSrcByImg = new WeakMap<HTMLImageElement, string>();
+let analyzedSrcByImg = new WeakMap<HTMLImageElement, string>();
 const corsDeniedOrigins = new Set<string>();
 let observedImages = new WeakSet<HTMLImageElement>();
 const visiblePendingImages = new WeakSet<HTMLImageElement>();
@@ -317,14 +322,62 @@ function hasSiteAppliedFilter(img: HTMLImageElement): boolean {
     }
 }
 
-function applyKindToImg(img: HTMLImageElement, kind: ImgKind): void {
+function setKind(element: HTMLElement, kind: ImgKind): void {
     if (kind === 'none') {
-        if (img.hasAttribute(IMG_ATTR)) {
-            img.removeAttribute(IMG_ATTR);
+        if (element.hasAttribute(IMG_ATTR)) {
+            element.removeAttribute(IMG_ATTR);
         }
-    } else if (img.getAttribute(IMG_ATTR) !== kind) {
-        img.setAttribute(IMG_ATTR, kind);
+    } else if (element.getAttribute(IMG_ATTR) !== kind) {
+        element.setAttribute(IMG_ATTR, kind);
     }
+}
+
+/**
+ * React Native Web, as on x.com, shows an image as the background of an empty
+ * element, next to an invisible <img> with the same source.
+ */
+function findBackgroundSibling(img: HTMLImageElement): HTMLElement | null {
+    const siblings = img.parentElement?.children;
+    if (!siblings || siblings.length > MAX_SHOWN_IMAGE_SIBLINGS) {
+        return null;
+    }
+    for (let i = 0; i < siblings.length; i++) {
+        const el = siblings[i];
+        if (
+            el instanceof HTMLElement && !(el instanceof HTMLImageElement) &&
+            el.childElementCount === 0 && el.style.backgroundImage.startsWith('url(')
+        ) {
+            return el;
+        }
+    }
+    return null;
+}
+
+function isShownBySibling(img: HTMLImageElement, sibling: HTMLElement): boolean {
+    const {filter, backgroundImage} = sibling.style;
+    return (
+        (!filter || filter === 'none' || filter === 'brightness(1)') &&
+        getAbsoluteURL(location.href, getCSSURLValue(backgroundImage)) === (img.currentSrc || img.src) &&
+        getComputedStyle(img).opacity === '0'
+    );
+}
+
+function applyKindToImg(img: HTMLImageElement, kind: ImgKind): void {
+    const sibling = findBackgroundSibling(img);
+    if (sibling) {
+        const isShown = kind !== 'none' && isShownBySibling(img, sibling);
+        setKind(sibling, isShown ? kind : 'none');
+        if (isShown) {
+            setKind(img, 'none');
+            return;
+        }
+    }
+    setKind(img, kind);
+}
+
+function getShownKind(img: HTMLImageElement): ImgKind {
+    const shown = img.hasAttribute(IMG_ATTR) ? img : findBackgroundSibling(img);
+    return (shown?.getAttribute(IMG_ATTR) as ImgKind | null) ?? 'none';
 }
 
 function applyClassifiedKind(img: HTMLImageElement, src: string, kind: ImgKind): void {
@@ -332,6 +385,11 @@ function applyClassifiedKind(img: HTMLImageElement, src: string, kind: ImgKind):
     if (kind !== 'none' && hasSiteAppliedFilter(img)) {
         applyKindToImg(img, 'none');
         return;
+    }
+    // Drawn avatars look like documents, but turn into negatives as ones
+    const isSmall = Math.max(img.clientWidth, img.clientHeight) < MIN_SHOWN_DOCUMENT_DIM;
+    if (kind === 'document' && isSmall && findBackgroundSibling(img)) {
+        kind = 'white-photo';
     }
     applyKindToImg(img, kind);
 }
@@ -534,10 +592,19 @@ function scanNodeForImages(node: Node): void {
         registerImg(node);
         return;
     }
+    if (node instanceof HTMLCanvasElement) {
+        registerChartCanvas(node);
+        return;
+    }
     if (node instanceof Element || node instanceof Document || node instanceof ShadowRoot) {
-        const imgs = node.querySelectorAll('img');
-        for (let i = 0; i < imgs.length; i++) {
-            registerImg(imgs[i]);
+        const elements = node.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('img, canvas');
+        for (let i = 0; i < elements.length; i++) {
+            const element = elements[i];
+            if (element instanceof HTMLImageElement) {
+                registerImg(element);
+            } else {
+                registerChartCanvas(element);
+            }
         }
     }
 }
@@ -559,6 +626,17 @@ const onCaptureLoad = (event: Event): void => {
     }
 };
 
+function findClickedImage(target: EventTarget | null): HTMLImageElement | null {
+    if (target instanceof HTMLImageElement) {
+        return target;
+    }
+    if (!(target instanceof HTMLElement) || !target.style.backgroundImage) {
+        return null;
+    }
+    const img = target.parentElement?.querySelector<HTMLImageElement>(':scope > img');
+    return img && findBackgroundSibling(img) === target ? img : null;
+}
+
 const onAltShiftClick = (event: Event): void => {
     const mouse = event as MouseEvent;
     if (!mouse.altKey || !mouse.shiftKey) {
@@ -567,14 +645,14 @@ const onAltShiftClick = (event: Event): void => {
     if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
         return;
     }
-    const target = mouse.target;
-    if (!(target instanceof HTMLImageElement)) {
+    const target = findClickedImage(mouse.target);
+    if (!target) {
         return;
     }
     mouse.preventDefault();
     mouse.stopPropagation();
 
-    const current = (target.getAttribute(IMG_ATTR) as ImgKind | null) ?? 'none';
+    const current = getShownKind(target);
     const next: ImgKind = current === 'none' ? 'white-photo' : current === 'white-photo' ? 'document' : 'none';
     target.setAttribute(IMG_OVERRIDE_ATTR, next);
     applyKindToImg(target, next);
@@ -734,6 +812,10 @@ export function startImageSoftening(
     }
 
     isWatching = true;
+    startChartSoftening((canvas) => (
+        matchesAnySelector(canvas, ignoredSelectors, false) ||
+        matchesAnySelector(canvas, invertedSelectors, true)
+    ));
     if (!isScrollListening && typeof window !== 'undefined') {
         window.addEventListener('scroll', onScrollActivity, {capture: true, passive: true});
         isScrollListening = true;
@@ -761,6 +843,7 @@ export function startImageSoftening(
 
 function pauseImageSoftening(): void {
     isWatching = false;
+    stopChartSoftening();
     intersectionObserver?.disconnect();
     intersectionObserver = null;
     observedImages = new WeakSet<HTMLImageElement>();
@@ -782,13 +865,17 @@ export function stopImageSoftening(clearAttributes = true): void {
         root.removeEventListener('load', onCaptureLoad, true);
         root.removeEventListener('click', onAltShiftClick, true);
         if (clearAttributes) {
-            root.querySelectorAll(`img[${IMG_ATTR}], img[${IMG_OVERRIDE_ATTR}]`).forEach((el) => {
+            root.querySelectorAll(`[${IMG_ATTR}], [${IMG_OVERRIDE_ATTR}]`).forEach((el) => {
                 el.removeAttribute(IMG_ATTR);
                 el.removeAttribute(IMG_OVERRIDE_ATTR);
             });
         }
     });
     watchedRoots.clear();
+    if (clearAttributes) {
+        // Forget the images too, or they stay white when the theme comes back
+        analyzedSrcByImg = new WeakMap();
+    }
     removeNode(document.getElementById(IMG_FILTER_SVG_ID));
     lastFilterSignature = '';
     activeTheme = null;

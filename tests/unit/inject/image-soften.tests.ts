@@ -6,6 +6,7 @@ import {
     classifyImagePixels,
     getImageSoftenCSS,
     getShadowImageSoftenCSS,
+    isLightBackdrop,
 } from '../../../src/inject/dynamic-theme/image-soften-core';
 import {parse, rgbToHSL} from '../../../src/utils/color';
 
@@ -287,5 +288,22 @@ describe('White-background image pixel classifier', () => {
             }
         }
         expect(classifyImagePixels(smallBwPortrait, 32, 32, 800, 800)).toBe('white-photo');
+    });
+});
+
+describe('Light backdrop check', () => {
+    it('should find charts painted on a light background', () => {
+        const light = makeBuffer(24, 24, [248, 248, 249, 255]);
+        for (let y = 4; y < 20; y++) {
+            for (let x = 2; x < 12; x++) {
+                setPixel(light, 24, x, y, [242, 54, 69, 255]);
+            }
+        }
+        expect(isLightBackdrop(light)).toBe(true);
+        expect(isLightBackdrop(makeBuffer(24, 24, [16, 16, 16, 255]))).toBe(false);
+    });
+
+    it('should skip what is mostly transparent', () => {
+        expect(isLightBackdrop(makeBuffer(24, 24, [255, 255, 255, 0]))).toBe(false);
     });
 });

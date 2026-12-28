@@ -160,6 +160,8 @@ function getInlineStyleElements(root: Node) {
     return results;
 }
 
+const MAX_HIDDEN_CHANGED_ELEMENTS = 1000;
+
 const treeObservers = new Map<Node, {disconnect(): void}>();
 const attrObservers = new Map<Node, MutationObserver>();
 
@@ -229,20 +231,30 @@ function deepWatchForInlineStyles(
     let cache: MutationRecord[] = [];
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    const handleAttributeMutations = throttle((mutations: MutationRecord[]) => {
-        const handledTargets = new Set<Node>();
-        mutations.forEach((m) => {
-            const target = m.target as HTMLElement;
-            if (handledTargets.has(target)) {
-                return;
-            }
-            if (INLINE_STYLE_ATTRS.includes(m.attributeName!)) {
-                handledTargets.add(target);
-                elementStyleDidChange(target);
-            }
-        });
+    // Throttled calls in between are dropped, so what changed is kept here
+    const changedElements = new Set<HTMLElement>();
+    const handleChangedElements = throttle(() => {
+        const elements = Array.from(changedElements);
+        changedElements.clear();
+        elements.forEach((element) => elementStyleDidChange(element));
         variablesStore.matchVariablesAndDependents();
     });
+    const handleAttributeMutations = (mutations: MutationRecord[]) => {
+        mutations.forEach((m) => {
+            if (INLINE_STYLE_ATTRS.includes(m.attributeName!)) {
+                changedElements.add(m.target as HTMLElement);
+            }
+        });
+        // Hidden tabs have no frames, so removed elements would pile up
+        if (document.hidden && changedElements.size > MAX_HIDDEN_CHANGED_ELEMENTS) {
+            changedElements.forEach((element) => {
+                if (!element.isConnected) {
+                    changedElements.delete(element);
+                }
+            });
+        }
+        handleChangedElements();
+    };
     const attrObserver = new MutationObserver((mutations) => {
         if (timeoutId) {
             cache.push(...mutations);

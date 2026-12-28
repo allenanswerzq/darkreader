@@ -256,6 +256,27 @@ export function classifyImagePixels(
     return isDocument ? 'document' : 'white-photo';
 }
 
+/**
+ * Whether sampled pixels are of something painted over a light background,
+ * such as a chart. Mostly transparent ones show what is behind them instead.
+ */
+export function isLightBackdrop(data: Uint8ClampedArray): boolean {
+    const totalCount = data.length / 4;
+    let opaqueCount = 0;
+    let lightCount = 0;
+    for (let p = 0; p < data.length; p += 4) {
+        if (data[p + 3] < 217) {
+            continue;
+        }
+        opaqueCount++;
+        const lum = (0.2126 * data[p] + 0.7152 * data[p + 1] + 0.0722 * data[p + 2]) / 255;
+        if (lum >= 0.75) {
+            lightCount++;
+        }
+    }
+    return opaqueCount > totalCount * 0.85 && lightCount > opaqueCount / 2;
+}
+
 export function getImageFilterIds(revision: number): {photoId: string; docId: string} {
     return {
         photoId: `darkreader-img-photo-${revision}`,
@@ -269,10 +290,10 @@ export function getImageSoftenCSS(theme: Theme, revision: number): string {
     }
     const {photoId, docId} = getImageFilterIds(revision);
     return [
-        `img[${IMG_ATTR}="white-photo"] {`,
+        `[${IMG_ATTR}="white-photo"] {`,
         `    filter: url("#${photoId}") !important;`,
         '}',
-        `img[${IMG_ATTR}="document"] {`,
+        `[${IMG_ATTR}="document"] {`,
         `    filter: url("#${docId}") !important;`,
         '}',
     ].join('\n');
@@ -283,10 +304,10 @@ export function getShadowImageSoftenCSS(theme: Theme): string {
         return '';
     }
     return [
-        `img[${IMG_ATTR}="white-photo"] {`,
+        `[${IMG_ATTR}="white-photo"] {`,
         '    filter: brightness(0.76) contrast(1.03) !important;',
         '}',
-        `img[${IMG_ATTR}="document"] {`,
+        `[${IMG_ATTR}="document"] {`,
         '    filter: invert(100%) hue-rotate(180deg) brightness(0.90) !important;',
         '}',
     ].join('\n');
