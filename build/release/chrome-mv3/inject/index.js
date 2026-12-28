@@ -7635,6 +7635,28 @@
             applyClassifiedKind(img, src, kind);
         });
     }
+    function onBackgroundChange(element) {
+        if (
+            !(element instanceof HTMLElement) ||
+            element.childElementCount > 0 ||
+            element.hasAttribute(IMG_ATTR) ||
+            !element.style.backgroundImage.startsWith("url(")
+        ) {
+            return;
+        }
+        const img = element.parentElement?.querySelector(
+            `:scope > img[${IMG_ATTR}]`
+        );
+        if (!img || findBackgroundSibling(img) !== element) {
+            return;
+        }
+        const kind = img.getAttribute(IMG_ATTR);
+        if (img.hasAttribute(IMG_OVERRIDE_ATTR)) {
+            applyKindToImg(img, kind);
+        } else {
+            applyClassifiedKind(img, img.currentSrc || img.src, kind);
+        }
+    }
     function registerImg(img) {
         if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
             return;
@@ -7744,6 +7766,8 @@
                     mutation.addedNodes.forEach((added) =>
                         scanNodeForImages(added)
                     );
+                } else if (mutation.attributeName === "style") {
+                    onBackgroundChange(mutation.target);
                 } else if (
                     mutation.type === "attributes" &&
                     mutation.target instanceof HTMLImageElement
@@ -7771,7 +7795,7 @@
                 childList: true,
                 subtree: true,
                 attributes: true,
-                attributeFilter: ["src", "srcset"]
+                attributeFilter: ["src", "srcset", "style"]
             });
         }
         rootObservers.set(root, observer);
