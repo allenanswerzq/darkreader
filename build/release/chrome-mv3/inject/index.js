@@ -6901,6 +6901,26 @@
             shadedOpaqueRatio < 0.07;
         return isDocument ? "document" : "white-photo";
     }
+    function isLightBackdrop(data) {
+        const totalCount = data.length / 4;
+        let opaqueCount = 0;
+        let lightCount = 0;
+        for (let p = 0; p < data.length; p += 4) {
+            if (data[p + 3] < 217) {
+                continue;
+            }
+            opaqueCount++;
+            const lum =
+                (0.2126 * data[p] +
+                    0.7152 * data[p + 1] +
+                    0.0722 * data[p + 2]) /
+                255;
+            if (lum >= 0.75) {
+                lightCount++;
+            }
+        }
+        return opaqueCount > totalCount * 0.85 && lightCount > opaqueCount / 2;
+    }
     function getImageFilterIds(revision) {
         return {
             photoId: `darkreader-img-photo-${revision}`,
@@ -6913,10 +6933,10 @@
         }
         const {photoId, docId} = getImageFilterIds(revision);
         return [
-            `img[${IMG_ATTR}="white-photo"] {`,
+            `[${IMG_ATTR}="white-photo"] {`,
             `    filter: url("#${photoId}") !important;`,
             "}",
-            `img[${IMG_ATTR}="document"] {`,
+            `[${IMG_ATTR}="document"] {`,
             `    filter: url("#${docId}") !important;`,
             "}"
         ].join("\n");
@@ -6926,13 +6946,124 @@
             return "";
         }
         return [
-            `img[${IMG_ATTR}="white-photo"] {`,
+            `[${IMG_ATTR}="white-photo"] {`,
             "    filter: brightness(0.76) contrast(1.03) !important;",
             "}",
-            `img[${IMG_ATTR}="document"] {`,
+            `[${IMG_ATTR}="document"] {`,
             "    filter: invert(100%) hue-rotate(180deg) brightness(0.90) !important;",
             "}"
         ].join("\n");
+    }
+
+    const CHART_SELECTOR =
+        ".chart-page .chart-container, .tv-lightweight-charts";
+    const SAMPLE_SIZE = 24;
+    const NEW_CHART_PERIOD_MS = 5000;
+    const NEW_CHART_CHECK_MS = 250;
+    const CHART_CHECK_MS = 2000;
+    const charts = new Set();
+    let shouldSkipCanvas = () => false;
+    let sampleCtx = null;
+    let checkTimer = null;
+    let lastCanvasTime = 0;
+    function samplePixels(canvas) {
+        if (canvas.width === 0 || canvas.height === 0) {
+            return null;
+        }
+        if (!sampleCtx) {
+            const sampleCanvas = document.createElement("canvas");
+            sampleCanvas.width = SAMPLE_SIZE;
+            sampleCanvas.height = SAMPLE_SIZE;
+            sampleCtx = sampleCanvas.getContext("2d", {
+                willReadFrequently: true
+            });
+            sampleCtx.imageSmoothingEnabled = false;
+        }
+        try {
+            sampleCtx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+            sampleCtx.drawImage(canvas, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+            return sampleCtx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+        } catch {
+            sampleCtx = null;
+            return null;
+        }
+    }
+    function hasSiteFilter(canvas) {
+        return (
+            !canvas.hasAttribute(IMG_ATTR) &&
+            getComputedStyle(canvas).filter !== "none"
+        );
+    }
+    function checkChart(chart) {
+        const canvases = Array.from(chart.querySelectorAll("canvas"));
+        let main = null;
+        canvases.forEach((canvas) => {
+            if (
+                !main ||
+                canvas.width * canvas.height > main.width * main.height
+            ) {
+                main = canvas;
+            }
+        });
+        if (!main) {
+            return;
+        }
+        const pixels =
+            shouldSkipCanvas(main) || hasSiteFilter(main)
+                ? null
+                : samplePixels(main);
+        const isLight = pixels !== null && isLightBackdrop(pixels);
+        canvases.forEach((canvas) => {
+            if (!isLight) {
+                canvas.removeAttribute(IMG_ATTR);
+            } else if (canvas.getAttribute(IMG_ATTR) !== "document") {
+                canvas.setAttribute(IMG_ATTR, "document");
+            }
+        });
+    }
+    function scheduleCheck() {
+        if (checkTimer !== null || charts.size === 0) {
+            return;
+        }
+        const isNew = performance.now() - lastCanvasTime < NEW_CHART_PERIOD_MS;
+        checkTimer = window.setTimeout(
+            checkCharts,
+            isNew ? NEW_CHART_CHECK_MS : CHART_CHECK_MS
+        );
+    }
+    function checkCharts() {
+        checkTimer = null;
+        charts.forEach((chart) => {
+            if (!chart.isConnected) {
+                charts.delete(chart);
+            } else if (!document.hidden) {
+                checkChart(chart);
+            }
+        });
+        scheduleCheck();
+    }
+    function registerChartCanvas(canvas) {
+        const chart = canvas.closest(CHART_SELECTOR);
+        if (!chart) {
+            return;
+        }
+        charts.add(chart);
+        lastCanvasTime = performance.now();
+        if (checkTimer !== null) {
+            clearTimeout(checkTimer);
+        }
+        checkTimer = window.setTimeout(checkCharts);
+    }
+    function startChartSoftening(shouldSkip) {
+        shouldSkipCanvas = shouldSkip;
+    }
+    function stopChartSoftening() {
+        if (checkTimer !== null) {
+            clearTimeout(checkTimer);
+            checkTimer = null;
+        }
+        charts.clear();
+        sampleCtx = null;
     }
 
     const SVG_NS = "http://www.w3.org/2000/svg";
@@ -6942,6 +7073,8 @@
     const SCROLL_SETTLE_MS = 100;
     const MAX_SCROLL_DEFER_MS = 500;
     const FLUSH_TIME_BUDGET_MS = 3;
+    const MAX_SHOWN_IMAGE_SIBLINGS = 4;
+    const MIN_SHOWN_DOCUMENT_DIM = 100;
     let activeTheme = null;
     let lastFilterSignature = "";
     let filterRevision = 0;
@@ -6949,7 +7082,7 @@
     let invertedSelectors = [];
     const classificationCache = new Map();
     const inFlightClassifications = new Map();
-    const analyzedSrcByImg = new WeakMap();
+    let analyzedSrcByImg = new WeakMap();
     const corsDeniedOrigins = new Set();
     let observedImages = new WeakSet();
     const visiblePendingImages = new WeakSet();
@@ -7237,20 +7370,71 @@
             return false;
         }
     }
-    function applyKindToImg(img, kind) {
+    function setKind(element, kind) {
         if (kind === "none") {
-            if (img.hasAttribute(IMG_ATTR)) {
-                img.removeAttribute(IMG_ATTR);
+            if (element.hasAttribute(IMG_ATTR)) {
+                element.removeAttribute(IMG_ATTR);
             }
-        } else if (img.getAttribute(IMG_ATTR) !== kind) {
-            img.setAttribute(IMG_ATTR, kind);
+        } else if (element.getAttribute(IMG_ATTR) !== kind) {
+            element.setAttribute(IMG_ATTR, kind);
         }
+    }
+    function findBackgroundSibling(img) {
+        const siblings = img.parentElement?.children;
+        if (!siblings || siblings.length > MAX_SHOWN_IMAGE_SIBLINGS) {
+            return null;
+        }
+        for (let i = 0; i < siblings.length; i++) {
+            const el = siblings[i];
+            if (
+                el instanceof HTMLElement &&
+                !(el instanceof HTMLImageElement) &&
+                el.childElementCount === 0 &&
+                el.style.backgroundImage.startsWith("url(")
+            ) {
+                return el;
+            }
+        }
+        return null;
+    }
+    function isShownBySibling(img, sibling) {
+        const {filter, backgroundImage} = sibling.style;
+        return (
+            (!filter || filter === "none" || filter === "brightness(1)") &&
+            getAbsoluteURL(location.href, getCSSURLValue(backgroundImage)) ===
+                (img.currentSrc || img.src) &&
+            getComputedStyle(img).opacity === "0"
+        );
+    }
+    function applyKindToImg(img, kind) {
+        const sibling = findBackgroundSibling(img);
+        if (sibling) {
+            const isShown = kind !== "none" && isShownBySibling(img, sibling);
+            setKind(sibling, isShown ? kind : "none");
+            if (isShown) {
+                setKind(img, "none");
+                return;
+            }
+        }
+        setKind(img, kind);
+    }
+    function getShownKind(img) {
+        const shown = img.hasAttribute(IMG_ATTR)
+            ? img
+            : findBackgroundSibling(img);
+        return shown?.getAttribute(IMG_ATTR) ?? "none";
     }
     function applyClassifiedKind(img, src, kind) {
         analyzedSrcByImg.set(img, src);
         if (kind !== "none" && hasSiteAppliedFilter(img)) {
             applyKindToImg(img, "none");
             return;
+        }
+        const isSmall =
+            Math.max(img.clientWidth, img.clientHeight) <
+            MIN_SHOWN_DOCUMENT_DIM;
+        if (kind === "document" && isSmall && findBackgroundSibling(img)) {
+            kind = "white-photo";
         }
         applyKindToImg(img, kind);
     }
@@ -7470,14 +7654,23 @@
             registerImg(node);
             return;
         }
+        if (node instanceof HTMLCanvasElement) {
+            registerChartCanvas(node);
+            return;
+        }
         if (
             node instanceof Element ||
             node instanceof Document ||
             node instanceof ShadowRoot
         ) {
-            const imgs = node.querySelectorAll("img");
-            for (let i = 0; i < imgs.length; i++) {
-                registerImg(imgs[i]);
+            const elements = node.querySelectorAll("img, canvas");
+            for (let i = 0; i < elements.length; i++) {
+                const element = elements[i];
+                if (element instanceof HTMLImageElement) {
+                    registerImg(element);
+                } else {
+                    registerChartCanvas(element);
+                }
             }
         }
     }
@@ -7497,6 +7690,16 @@
             registerImg(target);
         }
     };
+    function findClickedImage(target) {
+        if (target instanceof HTMLImageElement) {
+            return target;
+        }
+        if (!(target instanceof HTMLElement) || !target.style.backgroundImage) {
+            return null;
+        }
+        const img = target.parentElement?.querySelector(":scope > img");
+        return img && findBackgroundSibling(img) === target ? img : null;
+    }
     const onAltShiftClick = (event) => {
         const mouse = event;
         if (!mouse.altKey || !mouse.shiftKey) {
@@ -7505,13 +7708,13 @@
         if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
             return;
         }
-        const target = mouse.target;
-        if (!(target instanceof HTMLImageElement)) {
+        const target = findClickedImage(mouse.target);
+        if (!target) {
             return;
         }
         mouse.preventDefault();
         mouse.stopPropagation();
-        const current = target.getAttribute(IMG_ATTR) ?? "none";
+        const current = getShownKind(target);
         const next =
             current === "none"
                 ? "white-photo"
@@ -7667,6 +7870,11 @@
             return;
         }
         isWatching = true;
+        startChartSoftening(
+            (canvas) =>
+                matchesAnySelector(canvas, ignoredSelectors, false) ||
+                matchesAnySelector(canvas, invertedSelectors, true)
+        );
         if (!isScrollListening && typeof window !== "undefined") {
             window.addEventListener("scroll", onScrollActivity, {
                 capture: true,
@@ -7704,6 +7912,7 @@
     }
     function pauseImageSoftening() {
         isWatching = false;
+        stopChartSoftening();
         intersectionObserver?.disconnect();
         intersectionObserver = null;
         observedImages = new WeakSet();
@@ -7725,7 +7934,7 @@
             root.removeEventListener("click", onAltShiftClick, true);
             if (clearAttributes) {
                 root.querySelectorAll(
-                    `img[${IMG_ATTR}], img[${IMG_OVERRIDE_ATTR}]`
+                    `[${IMG_ATTR}], [${IMG_OVERRIDE_ATTR}]`
                 ).forEach((el) => {
                     el.removeAttribute(IMG_ATTR);
                     el.removeAttribute(IMG_OVERRIDE_ATTR);
@@ -7733,6 +7942,9 @@
             }
         });
         watchedRoots.clear();
+        if (clearAttributes) {
+            analyzedSrcByImg = new WeakMap();
+        }
         removeNode(document.getElementById(IMG_FILTER_SVG_ID));
         lastFilterSignature = "";
         activeTheme = null;
@@ -7970,6 +8182,7 @@
         }
         return results;
     }
+    const MAX_HIDDEN_CHANGED_ELEMENTS = 1000;
     const treeObservers = new Map();
     const attrObservers = new Map();
     let asyncCancelled = true;
@@ -8039,20 +8252,31 @@
         const MAX_ATTEMPTS_COUNT = 50;
         let cache = [];
         let timeoutId = null;
-        const handleAttributeMutations = throttle((mutations) => {
-            const handledTargets = new Set();
-            mutations.forEach((m) => {
-                const target = m.target;
-                if (handledTargets.has(target)) {
-                    return;
-                }
-                if (INLINE_STYLE_ATTRS.includes(m.attributeName)) {
-                    handledTargets.add(target);
-                    elementStyleDidChange(target);
-                }
-            });
+        const changedElements = new Set();
+        const handleChangedElements = throttle(() => {
+            const elements = Array.from(changedElements);
+            changedElements.clear();
+            elements.forEach((element) => elementStyleDidChange(element));
             variablesStore.matchVariablesAndDependents();
         });
+        const handleAttributeMutations = (mutations) => {
+            mutations.forEach((m) => {
+                if (INLINE_STYLE_ATTRS.includes(m.attributeName)) {
+                    changedElements.add(m.target);
+                }
+            });
+            if (
+                document.hidden &&
+                changedElements.size > MAX_HIDDEN_CHANGED_ELEMENTS
+            ) {
+                changedElements.forEach((element) => {
+                    if (!element.isConnected) {
+                        changedElements.delete(element);
+                    }
+                });
+            }
+            handleChangedElements();
+        };
         const attrObserver = new MutationObserver((mutations) => {
             if (timeoutId) {
                 cache.push(...mutations);
