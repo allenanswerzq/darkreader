@@ -82,6 +82,21 @@ describe('WHITE IMAGES', () => {
         expect(getKind(background)).toBe('white-photo');
     });
 
+    it('should soften a background that comes after its image', async () => {
+        createOrUpdateDynamicTheme(theme, null, false);
+        for (const [size, kind] of [[300, 'document'], [40, 'white-photo']] as const) {
+            const {img, background} = await createBackgroundImage(size);
+            const {backgroundImage} = background.style;
+            background.style.backgroundImage = '';
+            await timeout(500);
+            expect(getKind(img)).toBe('document');
+            background.style.backgroundImage = backgroundImage;
+            await timeout(100);
+            expect(getKind(background)).toBe(kind);
+            expect(getKind(img)).toBe(null);
+        }
+    });
+
     it('should soften images again after the theme was removed', async () => {
         const {background} = await createBackgroundImage(300);
         createOrUpdateDynamicTheme(theme, null, false);

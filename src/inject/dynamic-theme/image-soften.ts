@@ -572,6 +572,29 @@ function analyzeImgElement(img: HTMLImageElement): void {
     });
 }
 
+/**
+ * The background that shows an invisible image can come after the image was
+ * classified and marked itself.
+ */
+function onBackgroundChange(element: Node): void {
+    if (
+        !(element instanceof HTMLElement) || element.childElementCount > 0 ||
+        element.hasAttribute(IMG_ATTR) || !element.style.backgroundImage.startsWith('url(')
+    ) {
+        return;
+    }
+    const img = element.parentElement?.querySelector<HTMLImageElement>(`:scope > img[${IMG_ATTR}]`);
+    if (!img || findBackgroundSibling(img) !== element) {
+        return;
+    }
+    const kind = img.getAttribute(IMG_ATTR) as ImgKind;
+    if (img.hasAttribute(IMG_OVERRIDE_ATTR)) {
+        applyKindToImg(img, kind);
+    } else {
+        applyClassifiedKind(img, img.currentSrc || img.src, kind);
+    }
+}
+
 function registerImg(img: HTMLImageElement): void {
     if (!isWatching || !activeTheme || activeTheme.mode !== 1) {
         return;
@@ -677,6 +700,8 @@ export function observeImagesInRoot(root: Document | ShadowRoot): void {
             const mutation = mutations[i];
             if (mutation.type === 'childList') {
                 mutation.addedNodes.forEach((added) => scanNodeForImages(added));
+            } else if (mutation.attributeName === 'style') {
+                onBackgroundChange(mutation.target);
             } else if (mutation.type === 'attributes' && mutation.target instanceof HTMLImageElement) {
                 const img = mutation.target;
                 const src = img.currentSrc || img.src;
@@ -701,7 +726,7 @@ export function observeImagesInRoot(root: Document | ShadowRoot): void {
             childList: true,
             subtree: true,
             attributes: true,
-            attributeFilter: ['src', 'srcset'],
+            attributeFilter: ['src', 'srcset', 'style'],
         });
     }
     rootObservers.set(root, observer);
