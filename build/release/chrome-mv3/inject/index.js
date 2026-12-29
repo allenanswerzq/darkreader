@@ -4986,6 +4986,14 @@
                 (this.varTypes.get(varName) & typeNum) > 0
             );
         }
+        isNumericVar(varName) {
+            return (
+                this.findVarRef(varName, (ref) => {
+                    const value = this.unstableVarValues.get(ref);
+                    return !value || !isNumericOrVarValue(value);
+                }) == null
+            );
+        }
         addRulesForMatching(rules) {
             this.rulesQueue.add(rules);
         }
@@ -5271,6 +5279,9 @@
                                 if (this.isVarType(v, VAR_TYPE_BG_IMG)) {
                                     return wrapBgImgVariableName(v);
                                 }
+                                if (this.isNumericVar(v)) {
+                                    return v;
+                                }
                                 unknownVars.add(v);
                                 return wrapUnknownVars
                                     ? wrapBgColorVariableName(v)
@@ -5312,6 +5323,9 @@
                                 );
                             }
                         });
+                    }
+                    if (modified === sourceValue) {
+                        return Promise.resolve(null);
                     }
                     return modified;
                 };
@@ -5769,6 +5783,11 @@
         return (
             value.match(/^\s*(rgb|hsl)a?\(/) ||
             value.match(/^(((\d{1,3})|(var\([\-_A-Za-z0-9]+\))),?\s*?){3}$/)
+        );
+    }
+    function isNumericOrVarValue(value) {
+        return /^\s*([\-+]?\.?\d[^\s,]*|(calc|min|max|clamp|var)\(.*\))\s*$/s.test(
+            value
         );
     }
     function isFallbackResolved(modified) {
