@@ -867,6 +867,54 @@ describe('CSS VARIABLES OVERRIDE', () => {
         expect(getComputedStyle(container.querySelector('h2')!).backgroundImage).toBe('linear-gradient(rgb(204, 0, 0), rgb(0, 0, 0))');
     });
 
+    it('should handle gradients with colors and lengths in variables', () => {
+        container.innerHTML = multiline(
+            '<style>',
+            '    :root {',
+            '        --black: white;',
+            '        --bg: var(--black);',
+            '    }',
+            '    h1::after {',
+            '        --edge: min(100%, 144px);',
+            '        --half-edge: calc(var(--edge) * .5);',
+            '        content: "";',
+            '        background-image: linear-gradient(to bottom, color-mix(in oklab, var(--bg) 85%, transparent) calc(100% - var(--edge) * .875), color-mix(in oklab, var(--bg) 50%, transparent) calc(100% - var(--half-edge)), transparent);',
+            '    }',
+            '    h2 {',
+            '        --stop: 25%;',
+            '        background: linear-gradient(var(--bg) var(--stop), var(--bg));',
+            '    }',
+            '</style>',
+            '<h1>Faded edge</h1>',
+            '<h2>Color stop</h2>',
+        );
+        createOrUpdateDynamicTheme(theme, null, false);
+        const edge = getComputedStyle(container.querySelector('h1')!, '::after').backgroundImage;
+        expect(edge).toContain('oklab(0 0 0 / 0.85)');
+        expect(edge).toContain('oklab(0 0 0 / 0.5)');
+        expect(edge).toContain('144px');
+        expect(getComputedStyle(container.querySelector('h2')!).backgroundImage).toBe('linear-gradient(rgb(0, 0, 0) 25%, rgb(0, 0, 0))');
+    });
+
+    it('should wait for the color when a gradient length is already known', async () => {
+        container.innerHTML = multiline(
+            '<style>',
+            '    h1 {',
+            '        --stop: 25%;',
+            '        background-image: linear-gradient(var(--bg) var(--stop), var(--bg));',
+            '    }',
+            '</style>',
+            '<h1>Late color</h1>',
+        );
+        createOrUpdateDynamicTheme(theme, null, false);
+
+        const anotherStyle = document.createElement('style');
+        anotherStyle.textContent = ':root { --bg: white; }';
+        container.append(anotherStyle);
+        await timeout(50);
+        expect(getComputedStyle(container.querySelector('h1')!).backgroundImage).toBe('linear-gradient(rgb(0, 0, 0) 25%, rgb(0, 0, 0))');
+    });
+
     it('should handle variables with background images', async () => {
         const darkIcon = multiline(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8">',

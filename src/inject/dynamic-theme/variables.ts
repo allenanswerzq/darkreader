@@ -72,6 +72,18 @@ export class VariablesStore {
         );
     }
 
+    /**
+     * Tells if a variable holds a length, percentage, angle or number,
+     * directly or through other variables. Such a variable never becomes
+     * a color or an image, so there is no type change to wait for.
+     */
+    private isNumericVar(varName: string) {
+        return this.findVarRef(varName, (ref) => {
+            const value = this.unstableVarValues.get(ref);
+            return !value || !isNumericOrVarValue(value);
+        }) == null;
+    }
+
     addRulesForMatching(rules: CSSRuleList | CSSRule[]): void {
         this.rulesQueue.add(rules);
     }
@@ -314,6 +326,9 @@ export class VariablesStore {
                             if (this.isVarType(v, VAR_TYPE_BG_IMG)) {
                                 return wrapBgImgVariableName(v);
                             }
+                            if (this.isNumericVar(v)) {
+                                return v;
+                            }
                             unknownVars.add(v);
                             return wrapUnknownVars ? wrapBgColorVariableName(v) : v;
                         },
@@ -346,6 +361,11 @@ export class VariablesStore {
                             this.subscribeForVarTypeChange(unknownVar, callback);
                         }
                     });
+                }
+
+                // Only lengths depend on variables, there is nothing to override.
+                if (modified === sourceValue) {
+                    return Promise.resolve(null);
                 }
 
                 return modified;
@@ -802,6 +822,10 @@ function isConstructedColorVar(value: string) {
         value.match(/^\s*(rgb|hsl)a?\(/) ||
         value.match(/^(((\d{1,3})|(var\([\-_A-Za-z0-9]+\))),?\s*?){3}$/)
     );
+}
+
+function isNumericOrVarValue(value: string) {
+    return /^\s*([\-+]?\.?\d[^\s,]*|(calc|min|max|clamp|var)\(.*\))\s*$/s.test(value);
 }
 
 function isFallbackResolved(modified: string) {
