@@ -2,7 +2,9 @@ import '../support/polyfills';
 import {DEFAULT_THEME} from '../../../src/defaults';
 import type {DynamicThemeFix} from '../../../src/definitions';
 import {FilterMode} from '../../../src/generators/css-filter';
+import {parseDynamicThemeFixes} from '../../../src/generators/dynamic-theme';
 import {createOrUpdateDynamicTheme, removeDynamicTheme} from '../../../src/inject/dynamic-theme';
+import {findRelevantFix} from '../../../src/inject/dynamic-theme/fixes';
 import {removeNode} from '../../../src/inject/utils/dom';
 import {multiline, timeout} from '../support/test-utils';
 
@@ -63,6 +65,55 @@ describe('FIXES', () => {
         }];
         createOrUpdateDynamicTheme(DEFAULT_THEME, fixes, false);
         expect(getComputedStyle(container.querySelector('.text')!).color).toBe('rgb(255, 0, 0)');
+    });
+
+    it('should suppress YouTube ambient colors and keep its search placeholder readable in both schemes', async () => {
+        const config = await (await fetch('/base/src/config/dynamic-theme-fixes.config')).text();
+        const fixes = parseDynamicThemeFixes(config).filter(({url}) => url[0] === '*' || url[0] === 'youtube.com');
+        expect(fixes.length).toBe(2);
+        expect(findRelevantFix('https://www.youtube.com/watch?v=D23uPuasZdE', fixes)).toBe(1);
+        // Apply the real site fix on Karma's local origin without changing the config.
+        const localFixes = [fixes[0], {...fixes[1], url: [location.host]}];
+        container.innerHTML = multiline(
+            '<style>',
+            '    #cinematics { display: block; }',
+            '    yt-searchbox .ytSearchboxComponentInput::placeholder { color: #757575; opacity: 0.5; }',
+            '</style>',
+            '<yt-searchbox><input class="ytSearchboxComponentInput" placeholder="Search"><textarea class="ytSearchboxComponentInput" placeholder="Search or ask a question"></textarea></yt-searchbox>',
+            '<input class="other-placeholder" placeholder="Other">',
+            '<div id="cinematics"><canvas></canvas></div>',
+            '<video></video><img><canvas></canvas>',
+        );
+        const ambient = container.querySelector<HTMLElement>('#cinematics')!;
+        const inputs = Array.from(container.querySelectorAll<HTMLElement>('yt-searchbox .ytSearchboxComponentInput'));
+        const otherInput = container.querySelector('.other-placeholder')!;
+        const video = container.querySelector('video')!;
+        const image = container.querySelector('img')!;
+        const canvas = container.querySelector('body > canvas')!;
+        const probe = document.createElement('span');
+        probe.style.setProperty('color', 'var(--yt-spec-text-secondary)', 'important');
+        inputs[0].parentElement!.append(probe);
+
+        expect(getComputedStyle(ambient).display).toBe('block');
+        for (const input of inputs) {
+            expect(getComputedStyle(input, '::placeholder').opacity).toBe('0.5');
+        }
+
+        for (const mode of [FilterMode.dark, FilterMode.light]) {
+            createOrUpdateDynamicTheme({...DEFAULT_THEME, mode}, localFixes, false);
+            expect(getComputedStyle(ambient).display).toBe('none');
+            expect(getComputedStyle(video).display).not.toBe('none');
+            expect(getComputedStyle(image).display).not.toBe('none');
+            expect(getComputedStyle(canvas).display).not.toBe('none');
+            expect(getComputedStyle(otherInput, '::placeholder').opacity).toBe('0.5');
+            expect(getComputedStyle(document.documentElement).getPropertyValue('--yt-spec-text-secondary').trim()).not.toBe('');
+            for (const input of inputs) {
+                const style = getComputedStyle(input, '::placeholder');
+                expect(style.opacity).toBe('1');
+                expect(style.color).toBe(getComputedStyle(probe).color);
+                expect(style.color).not.toBe('rgb(117, 117, 117)');
+            }
+        }
     });
 
     it('should ignore inline style', async () => {

@@ -32,6 +32,7 @@ export function configureKarma(config, env) {
             'tests/inject/support/customize.ts',
             'tests/inject/support/polyfills.ts',
             {pattern: 'tests/inject/**/*.tests.ts', watched: false},
+            {pattern: 'src/config/dynamic-theme-fixes.config', included: false, watched: false},
         ],
         plugins: [
             'karma-chrome-launcher',
